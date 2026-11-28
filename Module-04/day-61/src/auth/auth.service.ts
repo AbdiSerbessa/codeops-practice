@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
+import { randomUUID } from 'node:crypto';
 import { USERS_REPOSITORY, type UsersRepository } from '../users/users.repository.js';
 import type { Role, SafeUser, User } from '../users/user.entity.js';
 import type { LoginDto, RegisterDto } from './dto/auth.dto.js';
@@ -15,6 +16,13 @@ export interface AuthTokens {
   accessToken: string;
   refreshToken: string;
   user: SafeUser;
+}
+
+
+interface RefreshJwtPayload {
+  sub: string;
+  jti?: string;
+  type?: 'access' | 'refresh';
 }
 
 @Injectable()
@@ -40,29 +48,31 @@ export class AuthService {
       throw new Error('JWT secrets are not configured');
     }
 
-    const payload: JwtAccessPayload = {
+    const accessPayload: JwtAccessPayload = {
       sub: user.id,
       email: user.email,
       roles: user.roles,
+      jti: randomUUID(),
+      type: 'access',
     };
 
-    const accessToken = await this.jwtService.signAsync(
-      { ...payload, type: 'access' },
-      {
-        secret: accessSecret,
-        algorithm: 'HS256',
-        expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN || '15m') as never,
-      },
-    );
+    const refreshPayload: RefreshJwtPayload = {
+      sub: user.id,
+      jti: randomUUID(),
+      type: 'refresh',
+    };
 
-    const refreshToken = await this.jwtService.signAsync(
-      { ...payload, type: 'refresh' },
-      {
-        secret: refreshSecret,
-        algorithm: 'HS256',
-        expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN || '7d') as never,
-      },
-    );
+    const accessToken = await this.jwtService.signAsync(accessPayload, {
+      secret: accessSecret,
+      algorithm: 'HS256',
+      expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN || '15m') as never,
+    });
+
+    const refreshToken = await this.jwtService.signAsync(refreshPayload, {
+      secret: refreshSecret,
+      algorithm: 'HS256',
+      expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN || '7d') as never,
+    });
 
     const refreshHash = await argon2.hash(refreshToken);
     await this.usersRepo.updateRefreshHash(user.id, refreshHash);
@@ -112,9 +122,9 @@ export class AuthService {
       throw new Error('JWT_REFRESH_SECRET is not configured');
     }
 
-    let decoded: JwtAccessPayload;
+    let decoded: RefreshJwtPayload;
     try {
-      decoded = await this.jwtService.verifyAsync<JwtAccessPayload>(
+      decoded = await this.jwtService.verifyAsync<RefreshJwtPayload>(
         refreshToken,
         {
           secret: refreshSecret,
@@ -123,6 +133,10 @@ export class AuthService {
       );
     } catch {
       throw new UnauthorizedException('Invalid or expired refresh token');
+    }
+
+    if (!decoded?.sub || decoded.type !== 'refresh') {
+      throw new UnauthorizedException('Invalid refresh token payload');
     }
 
     const user = await this.usersRepo.findById(decoded.sub);
@@ -137,6 +151,11 @@ export class AuthService {
 
     // Rotate both access and refresh tokens
     return this.issueTokens(user);
+  }
+
+  async logout(userId: string): Promise<{ loggedOut: boolean }> {
+    await this.usersRepo.updateRefreshHash(userId, null);
+    return { loggedOut: true };
   }
 
   getMe(user: AuthenticatedUser): AuthenticatedUser {

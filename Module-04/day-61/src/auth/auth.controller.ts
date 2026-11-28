@@ -62,6 +62,16 @@ export class AuthController {
   @ApiOkResponse({ description: 'Current user returned (200)' })
   @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT (401)' })
   me(@Req() req: Request & { user: AuthenticatedUser }) {
-    return req.user;
+    return this.authService.getMe(req.user);
+  }
+
+  @Post('logout')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth('bearer')
+  @ApiOperation({ summary: 'Invalidate refresh token session on logout' })
+  @ApiOkResponse({ description: 'Logged out and refresh token cleared (200)' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid JWT (401)' })
+  logout(@Req() req: Request & { user: AuthenticatedUser }) {
+    return this.authService.logout(req.user.id);
   }
 }

@@ -1,110 +1,114 @@
+### **2. `requests-d61.http` (Covers All 15 Assessment Checklist Cases)**
+
+```http
 @baseUrl = http://localhost:3000
+@email = student61@addiseats.et
+@password = StrongPass123!
 
-### 1. Public route: /restaurants works with NO token (Criterion 4 -> 200 OK)
-GET {{baseUrl}}/restaurants
-
-###
-
-### 2. Protected route: /orders fails with NO token (Criterion 4 -> 401 Unauthorized)
-GET {{baseUrl}}/orders
-
-###
-
-### 3. Register a new user (Criterion 1 & 2 -> 201 Created, NO passwordHash/refreshHash in response)
+### 1. Register a new user with valid details (Expected: 201 Created, safe user only)
 POST {{baseUrl}}/auth/register
 Content-Type: application/json
 
 {
-  "email": "abdi.test@addiseats.et",
-  "password": "StrongPassword123!"
+  "email": "{{email}}",
+  "password": "{{password}}"
 }
 
-###
-
-### 4. Register duplicate email (Deliverable -> 409 Conflict)
+### 2. Register the same email again (Expected: 409 Conflict)
 POST {{baseUrl}}/auth/register
 Content-Type: application/json
 
 {
-  "email": "abdi.test@addiseats.et",
-  "password": "StrongPassword123!"
+  "email": "{{email}}",
+  "password": "{{password}}"
 }
 
-###
+### 3. Register with invalid email or short password (Expected: 400 Bad Request)
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
 
-### 5a. Login with wrong password (Deliverable -> 401 "Invalid credentials")
+{
+  "email": "not-an-email",
+  "password": "123"
+}
+
+### 4. Attempt registration with a roles field (Expected: 400 Bad Request)
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "escalation@addiseats.et",
+  "password": "{{password}}",
+  "roles": ["admin"]
+}
+
+### 5. Log in with correct credentials (Expected: 200 OK + accessToken & refreshToken)
+# @name login
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
 {
-  "email": "abdi.test@addiseats.et",
-  "password": "WrongPassword!"
+  "email": "{{email}}",
+  "password": "{{password}}"
 }
 
-###
-
-### 5b. Login with non-existent email (Deliverable -> same 401 "Invalid credentials" message)
+### 6. Log in with wrong password (Expected: 401 Unauthorized)
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
 {
-  "email": "nobody@addiseats.et",
-  "password": "StrongPassword123!"
+  "email": "{{email}}",
+  "password": "WrongPassword123!"
 }
 
-###
-
-### 6. Login with valid credentials (captures accessToken & refreshToken; Criterion 2 -> no hashes)
-# @name loginReq
+### 7. Log in with unknown email (Expected: 401 Unauthorized - same generic message)
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
 {
-  "email": "abdi.test@addiseats.et",
-  "password": "StrongPassword123!"
+  "email": "unknown@addiseats.et",
+  "password": "{{password}}"
 }
 
-###
-
-### 7. Protected route: GET /orders WITH valid Bearer token (Criterion 4 -> 200 OK)
-GET {{baseUrl}}/orders
-Authorization: Bearer {{loginReq.response.body.accessToken}}
-
-###
-
-### 8. Protected route: GET /auth/me returns req.user (Deliverable -> 200 OK)
+### 8. Call /auth/me without a token (Expected: 401 Unauthorized)
 GET {{baseUrl}}/auth/me
-Authorization: Bearer {{loginReq.response.body.accessToken}}
 
-###
+### 9. Call /auth/me with valid access token (Expected: 200 OK)
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{login.response.body.accessToken}}
 
-### 9. Tampered JWT payload (modify one character in the middle segment -> Criterion 3 -> 401 Unauthorized)
-GET {{baseUrl}}/orders
-Authorization: Bearer {{loginReq.response.body.accessToken}}tampered
+### 10. Call /auth/me with tampered token (Expected: 401 Unauthorized)
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{login.response.body.accessToken}}x
 
-###
-
-### 10. Refresh & rotate tokens (Criterion 1 -> 200 OK with new accessToken & refreshToken)
-# @name refreshReq
+### 11. Refresh using current refresh token (Expected: 200 OK + rotated token pair)
+# @name refresh
 POST {{baseUrl}}/auth/refresh
 Content-Type: application/json
 
 {
-  "refreshToken": "{{loginReq.response.body.refreshToken}}"
+  "refreshToken": "{{login.response.body.refreshToken}}"
 }
 
-###
-
-### 11. Replay old rotated refreshToken (verifies rotation invalidated the old token -> 401 Unauthorized)
+### 12. Reuse old refresh token after rotation (Expected: 401 Unauthorized)
 POST {{baseUrl}}/auth/refresh
 Content-Type: application/json
 
 {
-  "refreshToken": "{{loginReq.response.body.refreshToken}}"
+  "refreshToken": "{{login.response.body.refreshToken}}"
 }
 
-###
+### 13. Call /auth/logout without an access token (Expected: 401 Unauthorized)
+POST {{baseUrl}}/auth/logout
 
-### 12. Call /auth/me with the NEW rotated accessToken (200 OK)
-GET {{baseUrl}}/auth/me
-Authorization: Bearer {{refreshReq.response.body.accessToken}}
+### 14. Logout with valid access token (Expected: 200 OK)
+POST {{baseUrl}}/auth/logout
+Authorization: Bearer {{refresh.response.body.accessToken}}
+
+### 15. Refresh after logout with latest refresh token (Expected: 401 Unauthorized)
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{refresh.response.body.refreshToken}}"
+}
