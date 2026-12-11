@@ -12,6 +12,7 @@ import { HttpLoggerMiddleware } from './common/middleware/http-logger.middleware
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware.js';
 import { TicketsModule } from './tickets/tickets.module.js';
 import { CommentsModule } from './comments/comments.module.js';
+import { AttachmentsModule } from './attachments/attachments.module.js';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -30,7 +31,8 @@ import { CommentsModule } from './comments/comments.module.js';
     ScheduleModule.forRoot(),
     AuthModule,
     TicketsModule,
-    CommentsModule
+    CommentsModule, 
+    AttachmentsModule,
   ],
   providers: [
     {
