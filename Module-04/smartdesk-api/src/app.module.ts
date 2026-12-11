@@ -10,7 +10,8 @@ import { GlobalExceptionFilter } from './common/filters/global-exception.filter.
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor.js';
 import { HttpLoggerMiddleware } from './common/middleware/http-logger.middleware.js';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware.js';
-
+import { TicketsModule } from './tickets/tickets.module.js';
+import { CommentsModule } from './comments/comments.module.js';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -28,6 +29,8 @@ import { RequestIdMiddleware } from './common/middleware/request-id.middleware.j
     }),
     ScheduleModule.forRoot(),
     AuthModule,
+    TicketsModule,
+    CommentsModule
   ],
   providers: [
     {
