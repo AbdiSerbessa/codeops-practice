@@ -1,10 +1,14 @@
 import {
   ForbiddenException,
+  forwardRef,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { JwtUserPayload } from '../auth/decorators/auth.decorators.js';
+import { QueueService } from '../realtime/queue.service.js';
 import { TicketsService } from '../tickets/tickets.service.js';
 import { CreateCommentDto } from './dto/comment.dto.js';
 
@@ -22,7 +26,12 @@ export type CommentRecord = {
 export class CommentsService {
   private readonly commentsByTicket = new Map<string, CommentRecord[]>();
 
-  constructor(private readonly ticketsService: TicketsService) {}
+  constructor(
+    private readonly ticketsService: TicketsService,
+    @Optional()
+    @Inject(forwardRef(() => QueueService))
+    private readonly queueService?: QueueService,
+  ) {}
 
   create(
     ticketId: string,
@@ -54,6 +63,14 @@ export class CommentsService {
     const existing = this.commentsByTicket.get(ticketId) ?? [];
     existing.push(comment);
     this.commentsByTicket.set(ticketId, existing);
+
+    this.queueService?.enqueue('COMMENT_ADDED', {
+      ticketId,
+      commentId: comment.id,
+      authorId: comment.authorId,
+      authorRole: comment.authorRole,
+      isInternal: comment.isInternal,
+    });
 
     return comment;
   }

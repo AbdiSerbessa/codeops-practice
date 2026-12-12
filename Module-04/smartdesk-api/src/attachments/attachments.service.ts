@@ -1,14 +1,19 @@
 import {
   BadRequestException,
   ForbiddenException,
+  forwardRef,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import 'multer';
 import type { JwtUserPayload } from '../auth/decorators/auth.decorators.js';
+import { QueueService } from '../realtime/queue.service.js';
 import { TicketsService } from '../tickets/tickets.service.js';
 
 export type AttachmentRecord = {
@@ -31,6 +36,9 @@ export class AttachmentsService {
   constructor(
     private readonly ticketsService: TicketsService,
     configService: ConfigService,
+    @Optional()
+    @Inject(forwardRef(() => QueueService))
+    private readonly queueService?: QueueService,
   ) {
     const configuredDir = configService.get<string>('UPLOAD_DIR', 'uploads');
     this.uploadDir = path.resolve(process.cwd(), configuredDir);
@@ -72,6 +80,15 @@ export class AttachmentsService {
     const existing = this.attachmentsByTicket.get(ticketId) ?? [];
     existing.push(record);
     this.attachmentsByTicket.set(ticketId, existing);
+
+    this.queueService?.enqueue('ATTACHMENT_ADDED', {
+      ticketId,
+      attachmentId: record.id,
+      uploaderId: record.uploaderId,
+      originalName: record.originalName,
+      mimeType: record.mimeType,
+      size: record.size,
+    });
 
     return this.sanitize(record);
   }

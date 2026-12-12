@@ -13,6 +13,7 @@ import { RequestIdMiddleware } from './common/middleware/request-id.middleware.j
 import { TicketsModule } from './tickets/tickets.module.js';
 import { CommentsModule } from './comments/comments.module.js';
 import { AttachmentsModule } from './attachments/attachments.module.js';
+import { RealtimeModule } from './realtime/realtime.module.js';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -33,6 +34,7 @@ import { AttachmentsModule } from './attachments/attachments.module.js';
     TicketsModule,
     CommentsModule, 
     AttachmentsModule,
+    RealtimeModule,
   ],
   providers: [
     {

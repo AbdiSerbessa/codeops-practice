@@ -1,10 +1,14 @@
 import {
   ForbiddenException,
+  forwardRef,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { JwtUserPayload } from '../auth/decorators/auth.decorators.js';
+import { QueueService } from '../realtime/queue.service.js';
 import {
   CreateTicketDto,
   TicketPriority,
@@ -28,6 +32,12 @@ export type TicketRecord = {
 export class TicketsService {
   private readonly tickets = new Map<string, TicketRecord>();
 
+  constructor(
+    @Optional()
+    @Inject(forwardRef(() => QueueService))
+    private readonly queueService?: QueueService,
+  ) {}
+
   create(dto: CreateTicketDto, currentUser: JwtUserPayload): TicketRecord {
     const now = new Date().toISOString();
     const ticket: TicketRecord = {
@@ -43,6 +53,14 @@ export class TicketsService {
     };
 
     this.tickets.set(ticket.id, ticket);
+    this.queueService?.enqueue('TICKET_CREATED', {
+      ticketId: ticket.id,
+      requesterId: ticket.requesterId,
+      status: ticket.status,
+      priority: ticket.priority,
+      subject: ticket.subject,
+    });
+
     return ticket;
   }
 
@@ -93,6 +111,15 @@ export class TicketsService {
     };
 
     this.tickets.set(id, updated);
+    this.queueService?.enqueue('TICKET_UPDATED', {
+      ticketId: updated.id,
+      requesterId: updated.requesterId,
+      assigneeId: updated.assigneeId,
+      status: updated.status,
+      priority: updated.priority,
+      updatedBy: currentUser.sub,
+    });
+
     return updated;
   }
 
