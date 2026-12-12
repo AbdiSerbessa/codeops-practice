@@ -1,3 +1,4 @@
+import { NotificationsModule } from './notifications/notifications.module.js';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
@@ -14,6 +15,7 @@ import { TicketsModule } from './tickets/tickets.module.js';
 import { CommentsModule } from './comments/comments.module.js';
 import { AttachmentsModule } from './attachments/attachments.module.js';
 import { RealtimeModule } from './realtime/realtime.module.js';
+import { AdminModule } from './admin/admin.module.js';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -35,6 +37,8 @@ import { RealtimeModule } from './realtime/realtime.module.js';
     CommentsModule, 
     AttachmentsModule,
     RealtimeModule,
+    AdminModule,
+    NotificationsModule,
   ],
   providers: [
     {

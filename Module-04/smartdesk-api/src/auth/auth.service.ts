@@ -3,6 +3,7 @@ import {
   Injectable,
   OnModuleInit,
   UnauthorizedException,
+  NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -208,6 +209,32 @@ export class AuthService implements OnModuleInit {
     }
     return this.sanitizeUser(user);
   }
+  listUsers() {
+    return Array.from(this.usersById.values()).map((user) =>
+      this.sanitizeUser(user),
+    );
+  }
+
+  getUsersByRole(role: UserRole) {
+    return Array.from(this.usersById.values())
+      .filter((user) => user.role === role)
+      .map((user) => this.sanitizeUser(user));
+  }
+
+  updateUserRole(userId: string, role: UserRole) {
+    const user = this.usersById.get(userId);
+    if (!user) {
+      throw new NotFoundException(`User ${userId} not found`);
+    }
+
+    const updated: StoredUser = {
+      ...user,
+      role,
+    };
+    this.usersById.set(userId, updated);
+    return this.sanitizeUser(updated);
+  }
+
 
   private async issueTokenPair(user: StoredUser) {
     const jti = randomUUID();
