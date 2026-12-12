@@ -16,6 +16,7 @@ import { CommentsModule } from './comments/comments.module.js';
 import { AttachmentsModule } from './attachments/attachments.module.js';
 import { RealtimeModule } from './realtime/realtime.module.js';
 import { AdminModule } from './admin/admin.module.js';
+import { AiModule } from './ai/ai.module.js';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -39,6 +40,7 @@ import { AdminModule } from './admin/admin.module.js';
     RealtimeModule,
     AdminModule,
     NotificationsModule,
+    AiModule,
   ],
   providers: [
     {
