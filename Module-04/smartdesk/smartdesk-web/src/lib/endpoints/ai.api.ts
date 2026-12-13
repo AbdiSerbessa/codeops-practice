@@ -11,6 +11,7 @@ export interface TicketAnalysisResult {
 }
 
 export interface SuggestedReplyResult {
+  draftReply?: string;
   reply?: string;
   draft?: string;
   suggestion?: string;
@@ -23,6 +24,9 @@ export function extractSuggestedReplyText(
 ): string {
   if (!result) return '';
   if (typeof result === 'string') return result;
+  if (typeof result.draftReply === 'string' && result.draftReply.trim()) {
+    return result.draftReply;
+  }
   if (typeof result.reply === 'string' && result.reply.trim()) return result.reply;
   if (typeof result.draft === 'string' && result.draft.trim()) return result.draft;
   if (typeof result.suggestion === 'string' && result.suggestion.trim()) {
