@@ -5,8 +5,15 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import {
+  aiApi,
+  extractSuggestedReplyText,
+  type TicketAnalysisResult,
+} from '@/lib/endpoints/ai.api';
+import {
   ticketsApi,
   type Ticket,
+  type TicketCategory,
+  type TicketPriority,
   type TicketStatus,
 } from '@/lib/endpoints/tickets.api';
 import {
@@ -19,6 +26,21 @@ const STATUS_OPTIONS: TicketStatus[] = [
   'IN_PROGRESS',
   'RESOLVED',
   'CLOSED',
+];
+
+const VALID_CATEGORIES: TicketCategory[] = [
+  'BILLING',
+  'TECHNICAL',
+  'ACCOUNT',
+  'FEATURE_REQUEST',
+  'OTHER',
+];
+
+const VALID_PRIORITIES: TicketPriority[] = [
+  'LOW',
+  'MEDIUM',
+  'HIGH',
+  'URGENT',
 ];
 
 const STATUS_STYLES: Record<TicketStatus, string> = {
@@ -46,6 +68,13 @@ export default function TicketDetailPage() {
 
   // Ticket action states
   const [isUpdatingTicket, setIsUpdatingTicket] = useState(false);
+
+  // AI Triage & Draft Reply states
+  const [analysis, setAnalysis] = useState<TicketAnalysisResult | null>(null);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [suggestedReply, setSuggestedReply] = useState<string | null>(null);
+  const [isSuggestingReply, setIsSuggestingReply] = useState(false);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
 
   const isStaff = user?.role === 'AGENT' || user?.role === 'ADMIN';
 
@@ -130,11 +159,92 @@ export default function TicketDetailPage() {
     }
   }
 
+  async function handleAnalyzeTicket() {
+    if (!ticketId) return;
+    setIsAnalyzing(true);
+    setAiNotice(null);
+    setError(null);
+    try {
+      const result = await aiApi.analyzeTicket(ticketId);
+      setAnalysis(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to analyze ticket.');
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }
+
+  async function handleApplyAnalysis() {
+    if (!ticket || !analysis) return;
+
+    const nextCategory =
+      typeof analysis.category === 'string' &&
+      VALID_CATEGORIES.includes(analysis.category as TicketCategory)
+        ? (analysis.category as TicketCategory)
+        : undefined;
+
+    const nextPriority =
+      typeof analysis.priority === 'string' &&
+      VALID_PRIORITIES.includes(analysis.priority as TicketPriority)
+        ? (analysis.priority as TicketPriority)
+        : undefined;
+
+    if (!nextCategory && !nextPriority) {
+      setAiNotice('No matching category or priority fields to apply.');
+      return;
+    }
+
+    setIsUpdatingTicket(true);
+    setAiNotice(null);
+    setError(null);
+    try {
+      const updated = await ticketsApi.update(ticket.id, {
+        ...(nextCategory ? { category: nextCategory } : {}),
+        ...(nextPriority ? { priority: nextPriority } : {}),
+      });
+      setTicket(updated);
+      setAiNotice('Applied suggested category and priority to the ticket.');
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to apply AI recommendations.',
+      );
+    } finally {
+      setIsUpdatingTicket(false);
+    }
+  }
+
+  async function handleSuggestReply() {
+    if (!ticketId) return;
+    setIsSuggestingReply(true);
+    setAiNotice(null);
+    setError(null);
+    try {
+      const result = await aiApi.suggestReply(ticketId);
+      const draftText = extractSuggestedReplyText(result);
+      setSuggestedReply(draftText);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to generate suggested reply.',
+      );
+    } finally {
+      setIsSuggestingReply(false);
+    }
+  }
+
+  function handleInsertDraftIntoComment() {
+    if (!suggestedReply) return;
+    setBody((prev) => (prev.trim() ? `${prev.trim()}\n\n${suggestedReply}` : suggestedReply));
+    setAiNotice('Inserted AI draft into the reply box for review.');
+  }
+
   async function handleAddComment(e: React.FormEvent) {
     e.preventDefault();
     if (!ticketId || !body.trim()) return;
     setIsPostingComment(true);
     setError(null);
+    setAiNotice(null);
     try {
       const created = await commentsApi.create(ticketId, {
         body: body.trim(),
@@ -215,6 +325,12 @@ export default function TicketDetailPage() {
         </div>
       )}
 
+      {aiNotice && (
+        <div className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm text-sky-200">
+          {aiNotice}
+        </div>
+      )}
+
       {/* Ticket Header & Body */}
       <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -276,6 +392,111 @@ export default function TicketDetailPage() {
         <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-200">
           {ticket.description}
         </p>
+      </div>
+
+      {/* AI Triage & Reply Assistant */}
+      <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-white">AI Triage</h2>
+            <p className="text-xs text-slate-400">
+              Classify category, priority, sentiment, and summary—or draft a reply for review.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isAnalyzing}
+              onClick={handleAnalyzeTicket}
+              className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-xs font-medium text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
+            >
+              {isAnalyzing ? 'Analyzing...' : 'Analyze Ticket'}
+            </button>
+
+            {isStaff && (
+              <button
+                type="button"
+                disabled={isSuggestingReply}
+                onClick={handleSuggestReply}
+                className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
+              >
+                {isSuggestingReply ? 'Drafting...' : 'Suggest Reply'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {analysis && (
+          <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/80 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {analysis.category && (
+                  <span className="rounded bg-slate-800 px-2.5 py-1 text-slate-200">
+                    Suggested Category:{' '}
+                    <strong className="text-sky-300">
+                      {String(analysis.category)}
+                    </strong>
+                  </span>
+                )}
+                {analysis.priority && (
+                  <span className="rounded bg-slate-800 px-2.5 py-1 text-slate-200">
+                    Suggested Priority:{' '}
+                    <strong className="text-amber-300">
+                      {String(analysis.priority)}
+                    </strong>
+                  </span>
+                )}
+                {analysis.sentiment && (
+                  <span className="rounded bg-slate-800 px-2.5 py-1 text-slate-200">
+                    Sentiment:{' '}
+                    <strong className="text-emerald-300">
+                      {String(analysis.sentiment)}
+                    </strong>
+                  </span>
+                )}
+              </div>
+
+              {isStaff && (
+                <button
+                  type="button"
+                  disabled={isUpdatingTicket}
+                  onClick={handleApplyAnalysis}
+                  className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-50"
+                >
+                  Apply to Ticket
+                </button>
+              )}
+            </div>
+
+            {analysis.summary && (
+              <p className="text-sm leading-relaxed text-slate-300">
+                <span className="font-medium text-white">Summary: </span>
+                {String(analysis.summary)}
+              </p>
+            )}
+          </div>
+        )}
+
+        {suggestedReply && (
+          <div className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-amber-300">
+                Draft Reply (Review before sending)
+              </span>
+              <button
+                type="button"
+                onClick={handleInsertDraftIntoComment}
+                className="rounded-lg bg-amber-400 px-3 py-1 text-xs font-medium text-slate-950 transition hover:bg-amber-300"
+              >
+                Use in Reply Box
+              </button>
+            </div>
+            <p className="whitespace-pre-wrap text-sm text-slate-200">
+              {suggestedReply}
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Comments Thread */}
