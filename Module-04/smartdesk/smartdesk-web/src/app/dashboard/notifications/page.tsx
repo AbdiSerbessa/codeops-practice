@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRealtimeEvents } from '@/hooks/useRealtimeEvents';
 import {
   isNotificationUnread,
   normalizeNotificationsList,
@@ -22,6 +23,36 @@ export default function NotificationsPage() {
   const [isMarkingAll, setIsMarkingAll] = useState(false);
   const [markingIds, setMarkingIds] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
+
+  const fetchNotificationsList = useCallback(
+    async (showSpinner = false) => {
+      if (showSpinner) setIsLoading(true);
+      try {
+        const res = await notificationsApi.list(unreadOnly);
+        setError(null);
+        setNotifications(normalizeNotificationsList(res));
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : 'Failed to load notifications.',
+        );
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [unreadOnly],
+  );
+
+  const handleRealtimeNotification = useCallback(() => {
+    void fetchNotificationsList(false);
+    notifyBadgeRefresh();
+  }, [fetchNotificationsList]);
+
+  useRealtimeEvents({
+    onTicketCreated: handleRealtimeNotification,
+    onTicketUpdated: handleRealtimeNotification,
+    onCommentAdded: handleRealtimeNotification,
+    onAttachmentAdded: handleRealtimeNotification,
+  });
 
   useEffect(() => {
     let active = true;

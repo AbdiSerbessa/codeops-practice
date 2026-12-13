@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
+import { useRealtimeEvents } from '@/hooks/useRealtimeEvents';
 import {
   aiApi,
   extractSuggestedReplyText,
@@ -99,6 +100,49 @@ export default function TicketDetailPage() {
 
   const isStaff = user?.role === 'AGENT' || user?.role === 'ADMIN';
 
+  const refreshTicketAndComments = useCallback(async () => {
+    if (!ticketId) return;
+    try {
+      const [ticketRes, commentsRes] = await Promise.all([
+        ticketsApi.getById(ticketId),
+        commentsApi.list(ticketId),
+      ]);
+      setTicket(ticketRes);
+      if (Array.isArray(commentsRes)) {
+        setComments(commentsRes);
+      } else {
+        setComments(commentsRes.items ?? commentsRes.data ?? []);
+      }
+    } catch {
+      // Ignore transient background refresh errors
+    }
+  }, [ticketId]);
+
+  const refreshAttachments = useCallback(async () => {
+    if (!ticketId) return;
+    try {
+      const attachmentsRes = await attachmentsApi.list(ticketId);
+      setAttachments(normalizeAttachmentsList(attachmentsRes));
+    } catch {
+      // Ignore transient background refresh errors
+    }
+  }, [ticketId]);
+
+  useRealtimeEvents(
+    {
+      onTicketUpdated: () => {
+        void refreshTicketAndComments();
+      },
+      onCommentAdded: () => {
+        void refreshTicketAndComments();
+      },
+      onAttachmentAdded: () => {
+        void refreshAttachments();
+      },
+    },
+    { ticketId },
+  );
+
   useEffect(() => {
     if (!ticketId) return;
     let cancelled = false;
@@ -177,7 +221,9 @@ export default function TicketDetailPage() {
     setError(null);
     try {
       const created = await attachmentsApi.upload(ticketId, selectedFile);
-      setAttachments((prev) => [...prev, created]);
+      setAttachments((prev) =>
+        prev.some((item) => item.id === created.id) ? prev : [...prev, created],
+      );
       setSelectedFile(null);
       setFileInputKey((k) => k + 1);
     } catch (err) {
@@ -365,7 +411,9 @@ export default function TicketDetailPage() {
         body: body.trim(),
         ...(isStaff ? { isInternal } : {}),
       });
-      setComments((prev) => [...prev, created]);
+      setComments((prev) =>
+        prev.some((item) => item.id === created.id) ? prev : [...prev, created],
+      );
       setBody('');
       setIsInternal(false);
     } catch (err) {
