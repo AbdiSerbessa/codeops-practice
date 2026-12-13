@@ -35,6 +35,47 @@ export class RealtimeModule implements OnModuleInit {
     this.ticketParticipants.set(ticketId, set);
   }
 
+  private collectRecipients(
+    ticketId: string,
+    actorId: string,
+    requesterId?: string | null,
+    assigneeId?: string | null,
+    excludeRequester = false,
+  ): Set<string> {
+    this.addParticipant(ticketId, requesterId);
+    this.addParticipant(ticketId, assigneeId);
+    this.addParticipant(ticketId, actorId);
+
+    const recipients = new Set<string>();
+
+    if (
+      requesterId &&
+      requesterId !== actorId &&
+      !(excludeRequester && requesterId === ticketId)
+    ) {
+      recipients.add(requesterId);
+    }
+
+    if (assigneeId && assigneeId !== actorId) {
+      recipients.add(assigneeId);
+    }
+
+    const participants = this.ticketParticipants.get(ticketId);
+    if (participants) {
+      for (const participantId of participants) {
+        if (participantId === actorId) continue;
+        if (excludeRequester && participantId === requesterId) continue;
+        recipients.add(participantId);
+      }
+    }
+
+    if (excludeRequester && requesterId) {
+      recipients.delete(requesterId);
+    }
+
+    return recipients;
+  }
+
   onModuleInit(): void {
     this.queueService.registerHandler<{
       ticketId: string;
@@ -48,17 +89,13 @@ export class RealtimeModule implements OnModuleInit {
       const ticket = this.ticketsService.getRawTicket(ticketId);
       const subject = ticket?.subject ? `"${ticket.subject}"` : ticketId;
 
-      this.addParticipant(ticketId, requesterId);
-      this.addParticipant(ticketId, assigneeId);
-      this.addParticipant(ticketId, updatedBy);
-
-      const recipients = new Set<string>();
-      if (requesterId && requesterId !== updatedBy) {
-        recipients.add(requesterId);
-      }
-      if (assigneeId && assigneeId !== updatedBy) {
-        recipients.add(assigneeId);
-      }
+      const recipients = this.collectRecipients(
+        ticketId,
+        updatedBy ?? '',
+        requesterId,
+        assigneeId,
+        false,
+      );
 
       for (const userId of recipients) {
         this.notificationsService.createNotification({
@@ -80,33 +117,14 @@ export class RealtimeModule implements OnModuleInit {
       const ticket = this.ticketsService.getRawTicket(ticketId);
       if (!ticket) return;
 
-      // Record this commenter as a participant on the ticket
-      this.addParticipant(ticketId, ticket.requesterId);
-      this.addParticipant(ticketId, ticket.assigneeId);
-      this.addParticipant(ticketId, authorId);
-
       const subject = `"${ticket.subject}"`;
-      const recipients = new Set<string>();
-
-      // Notify customer if public comment is not from the customer
-      if (!isInternal && ticket.requesterId !== authorId) {
-        recipients.add(ticket.requesterId);
-      }
-
-      // Notify assigned agent/admin if not the author
-      if (ticket.assigneeId && ticket.assigneeId !== authorId) {
-        recipients.add(ticket.assigneeId);
-      }
-
-      // Also notify any staff/participants who previously interacted with this ticket
-      const participants = this.ticketParticipants.get(ticketId);
-      if (participants) {
-        for (const participantId of participants) {
-          if (participantId === authorId) continue;
-          if (isInternal && participantId === ticket.requesterId) continue;
-          recipients.add(participantId);
-        }
-      }
+      const recipients = this.collectRecipients(
+        ticketId,
+        authorId,
+        ticket.requesterId,
+        ticket.assigneeId,
+        Boolean(isInternal),
+      );
 
       for (const userId of recipients) {
         this.notificationsService.createNotification({
@@ -114,6 +132,35 @@ export class RealtimeModule implements OnModuleInit {
           type: 'COMMENT_ADDED',
           title: isInternal ? 'New Internal Note' : 'New Reply on Ticket',
           message: `A new ${isInternal ? 'internal note' : 'comment'} was posted on ${subject}.`,
+          ticketId,
+        });
+      }
+    });
+
+    this.queueService.registerHandler<{
+      ticketId: string;
+      uploaderId: string;
+      originalName?: string;
+    }>('ATTACHMENT_ADDED', (job) => {
+      const { ticketId, uploaderId, originalName } = job.payload;
+      const ticket = this.ticketsService.getRawTicket(ticketId);
+      if (!ticket) return;
+
+      const recipients = this.collectRecipients(
+        ticketId,
+        uploaderId,
+        ticket.requesterId,
+        ticket.assigneeId,
+        false,
+      );
+
+      const fileLabel = originalName ? `"${originalName}"` : 'a file';
+      for (const userId of recipients) {
+        this.notificationsService.createNotification({
+          userId,
+          type: 'ATTACHMENT_ADDED',
+          title: 'New Attachment Added',
+          message: `Uploaded ${fileLabel} to ticket "${ticket.subject}".`,
           ticketId,
         });
       }

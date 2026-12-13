@@ -10,6 +10,18 @@ import {
   type TicketAnalysisResult,
 } from '@/lib/endpoints/ai.api';
 import {
+  ALLOWED_ATTACHMENT_EXTENSIONS,
+  ALLOWED_ATTACHMENT_MIME_TYPES,
+  attachmentsApi,
+  formatFileSize,
+  getAttachmentMimeType,
+  getAttachmentName,
+  getAttachmentSize,
+  MAX_ATTACHMENT_SIZE_BYTES,
+  normalizeAttachmentsList,
+  type TicketAttachment,
+} from '@/lib/endpoints/attachments.api';
+import {
   ticketsApi,
   type Ticket,
   type TicketCategory,
@@ -58,6 +70,7 @@ export default function TicketDetailPage() {
 
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [comments, setComments] = useState<TicketComment[]>([]);
+  const [attachments, setAttachments] = useState<TicketAttachment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,6 +78,14 @@ export default function TicketDetailPage() {
   const [body, setBody] = useState('');
   const [isInternal, setIsInternal] = useState(false);
   const [isPostingComment, setIsPostingComment] = useState(false);
+
+  // Attachments state
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [fileInputKey, setFileInputKey] = useState(0);
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
+  const [busyAttachmentIds, setBusyAttachmentIds] = useState<
+    Record<string, boolean>
+  >({});
 
   // Ticket action states
   const [isUpdatingTicket, setIsUpdatingTicket] = useState(false);
@@ -84,9 +105,10 @@ export default function TicketDetailPage() {
 
     async function fetchDetail() {
       try {
-        const [ticketRes, commentsRes] = await Promise.all([
+        const [ticketRes, commentsRes, attachmentsRes] = await Promise.all([
           ticketsApi.getById(ticketId),
           commentsApi.list(ticketId),
+          attachmentsApi.list(ticketId),
         ]);
 
         if (cancelled) return;
@@ -97,6 +119,7 @@ export default function TicketDetailPage() {
         } else {
           setComments(commentsRes.items ?? commentsRes.data ?? []);
         }
+        setAttachments(normalizeAttachmentsList(attachmentsRes));
       } catch (err) {
         if (cancelled) return;
         setError(
@@ -115,6 +138,96 @@ export default function TicketDetailPage() {
       cancelled = true;
     };
   }, [ticketId]);
+
+  function handleFileSelection(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0] ?? null;
+    if (!file) {
+      setSelectedFile(null);
+      return;
+    }
+
+    if (file.size > MAX_ATTACHMENT_SIZE_BYTES) {
+      setError('File size exceeds the 5 MB limit.');
+      setSelectedFile(null);
+      setFileInputKey((k) => k + 1);
+      return;
+    }
+
+    if (
+      file.type &&
+      !ALLOWED_ATTACHMENT_MIME_TYPES.includes(
+        file.type as (typeof ALLOWED_ATTACHMENT_MIME_TYPES)[number],
+      )
+    ) {
+      setError(`Unsupported file type: ${file.type}`);
+      setSelectedFile(null);
+      setFileInputKey((k) => k + 1);
+      return;
+    }
+
+    setError(null);
+    setSelectedFile(file);
+  }
+
+  async function handleUploadAttachment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!ticketId || !selectedFile) return;
+
+    setIsUploadingFile(true);
+    setError(null);
+    try {
+      const created = await attachmentsApi.upload(ticketId, selectedFile);
+      setAttachments((prev) => [...prev, created]);
+      setSelectedFile(null);
+      setFileInputKey((k) => k + 1);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to upload attachment.',
+      );
+    } finally {
+      setIsUploadingFile(false);
+    }
+  }
+
+  async function handleDownloadAttachment(item: TicketAttachment) {
+    if (!ticketId) return;
+    const fileName = getAttachmentName(item);
+    setBusyAttachmentIds((prev) => ({ ...prev, [item.id]: true }));
+    setError(null);
+    try {
+      await attachmentsApi.download(ticketId, item.id, fileName);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to download attachment.',
+      );
+    } finally {
+      setBusyAttachmentIds((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+    }
+  }
+
+  async function handleDeleteAttachment(attachmentId: string) {
+    if (!ticketId) return;
+    setBusyAttachmentIds((prev) => ({ ...prev, [attachmentId]: true }));
+    setError(null);
+    try {
+      await attachmentsApi.remove(ticketId, attachmentId);
+      setAttachments((prev) => prev.filter((a) => a.id !== attachmentId));
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to delete attachment.',
+      );
+    } finally {
+      setBusyAttachmentIds((prev) => {
+        const next = { ...prev };
+        delete next[attachmentId];
+        return next;
+      });
+    }
+  }
 
   async function handleStatusChange(nextStatus: TicketStatus) {
     if (!ticket || nextStatus === ticket.status) return;
@@ -235,7 +348,9 @@ export default function TicketDetailPage() {
 
   function handleInsertDraftIntoComment() {
     if (!suggestedReply) return;
-    setBody((prev) => (prev.trim() ? `${prev.trim()}\n\n${suggestedReply}` : suggestedReply));
+    setBody((prev) =>
+      prev.trim() ? `${prev.trim()}\n\n${suggestedReply}` : suggestedReply,
+    );
     setAiNotice('Inserted AI draft into the reply box for review.');
   }
 
@@ -392,6 +507,90 @@ export default function TicketDetailPage() {
         <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-200">
           {ticket.description}
         </p>
+      </div>
+
+      {/* Attachments */}
+      <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-6">
+        <div>
+          <h2 className="text-base font-semibold text-white">
+            Attachments ({attachments.length})
+          </h2>
+          <p className="text-xs text-slate-400">
+            PNG, JPEG, WebP, PDF, TXT, CSV, or JSON up to 5 MB.
+          </p>
+        </div>
+
+        <form
+          onSubmit={handleUploadAttachment}
+          className="flex flex-wrap items-center gap-3"
+        >
+          <input
+            key={fileInputKey}
+            type="file"
+            accept={ALLOWED_ATTACHMENT_EXTENSIONS}
+            onChange={handleFileSelection}
+            className="block max-w-full text-xs text-slate-300 file:mr-3 file:rounded-lg file:border file:border-slate-700 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-slate-200 hover:file:bg-slate-700"
+          />
+
+          <button
+            type="submit"
+            disabled={!selectedFile || isUploadingFile}
+            className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-xs font-medium text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isUploadingFile ? 'Uploading...' : 'Upload File'}
+          </button>
+        </form>
+
+        {attachments.length === 0 ? (
+          <p className="text-sm text-slate-400">
+            No files attached to this ticket yet.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {attachments.map((item) => {
+              const name = getAttachmentName(item);
+              const sizeLabel = formatFileSize(getAttachmentSize(item));
+              const mime = getAttachmentMimeType(item);
+              const isBusy = Boolean(busyAttachmentIds[item.id]);
+
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/70 px-4 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-white">
+                      {name}
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      {[mime, sizeLabel].filter(Boolean).join(' · ') || 'File'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleDownloadAttachment(item)}
+                      className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-50"
+                    >
+                      {isBusy ? 'Working...' : 'Download'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleDeleteAttachment(item.id)}
+                      className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-50"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* AI Triage & Reply Assistant */}
