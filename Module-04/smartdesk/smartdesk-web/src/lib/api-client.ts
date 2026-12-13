@@ -2,6 +2,26 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, '') ||
   'http://localhost:3000';
 
+const TOKEN_STORAGE_KEYS = [
+  'smartdesk_access_token',
+  'accessToken',
+  'smartdesk_token',
+  'token',
+];
+
+function getStoredToken(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+
+  for (const key of TOKEN_STORAGE_KEYS) {
+    const value = window.localStorage.getItem(key);
+    if (value && value.trim()) {
+      return value.trim();
+    }
+  }
+
+  return undefined;
+}
+
 export class ApiError extends Error {
   readonly statusCode: number;
   readonly payload?: unknown;
@@ -28,9 +48,10 @@ async function request<T>(
   const url = `${API_BASE_URL}${normalizedPath}`;
 
   const requestHeaders = new Headers(headers);
+  const resolvedToken = token ?? getStoredToken();
 
-  if (token) {
-    requestHeaders.set('Authorization', `Bearer ${token}`);
+  if (resolvedToken && !requestHeaders.has('Authorization')) {
+    requestHeaders.set('Authorization', `Bearer ${resolvedToken}`);
   }
 
   let serializedBody: BodyInit | undefined;
