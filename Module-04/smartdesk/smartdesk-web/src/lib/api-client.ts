@@ -1,64 +1,52 @@
-import type { ApiErrorPayload } from '@/types/api.types';
-
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000'
-).replace(/\/+$/, '');
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, '') ||
+  'http://localhost:3000';
 
 export class ApiError extends Error {
-  public readonly statusCode: number;
-  public readonly error?: string;
-  public readonly payload?: ApiErrorPayload;
+  readonly statusCode: number;
+  readonly payload?: unknown;
 
-  constructor(
-    statusCode: number,
-    message: string,
-    error?: string,
-    payload?: ApiErrorPayload,
-  ) {
+  constructor(message: string, statusCode: number, payload?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.statusCode = statusCode;
-    this.error = error;
     this.payload = payload;
   }
 }
 
-export interface RequestOptions extends Omit<RequestInit, 'body' | 'headers'> {
-  token?: string | null;
+export interface RequestOptions extends Omit<RequestInit, 'body'> {
+  token?: string;
   body?: unknown;
-  headers?: Record<string, string>;
 }
 
-export async function apiFetch<TResponse>(
-  path: string,
+async function request<T>(
+  endpoint: string,
   options: RequestOptions = {},
-): Promise<TResponse> {
-  const { token, body, headers = {}, ...rest } = options;
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const isFormData =
-    typeof FormData !== 'undefined' && body instanceof FormData;
+): Promise<T> {
+  const { token, body, headers, ...rest } = options;
+  const normalizedPath = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const url = `${API_BASE_URL}${normalizedPath}`;
 
-  const requestHeaders: Record<string, string> = {
-    Accept: 'application/json',
-    ...headers,
-  };
-
-  if (!isFormData && body !== undefined) {
-    requestHeaders['Content-Type'] = 'application/json';
-  }
+  const requestHeaders = new Headers(headers);
 
   if (token) {
-    requestHeaders.Authorization = `Bearer ${token}`;
+    requestHeaders.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(`${API_BASE_URL}${normalizedPath}`, {
+  let serializedBody: BodyInit | undefined;
+  if (body instanceof FormData) {
+    serializedBody = body;
+  } else if (body !== undefined && body !== null) {
+    if (!requestHeaders.has('Content-Type')) {
+      requestHeaders.set('Content-Type', 'application/json');
+    }
+    serializedBody = JSON.stringify(body);
+  }
+
+  const response = await fetch(url, {
     ...rest,
     headers: requestHeaders,
-    body: isFormData
-      ? body
-      : body !== undefined
-        ? JSON.stringify(body)
-        : undefined,
+    body: serializedBody,
   });
 
   const contentType = response.headers.get('content-type') || '';
@@ -67,21 +55,42 @@ export async function apiFetch<TResponse>(
     : await response.text().catch(() => null);
 
   if (!response.ok) {
-    const payload = (data && typeof data === 'object'
-      ? data
-      : undefined) as ApiErrorPayload | undefined;
+    const message =
+      typeof data === 'object' &&
+      data !== null &&
+      'message' in data &&
+      typeof (data as { message: unknown }).message === 'string'
+        ? (data as { message: string }).message
+        : `Request failed with status ${response.status}`;
 
-    const rawMessage = payload?.message;
-    const message = Array.isArray(rawMessage)
-      ? rawMessage.join(', ')
-      : typeof rawMessage === 'string'
-        ? rawMessage
-        : typeof data === 'string' && data.trim()
-          ? data
-          : response.statusText || `Request failed (${response.status})`;
-
-    throw new ApiError(response.status, message, payload?.error, payload);
+    throw new ApiError(message, response.status, data);
   }
 
-  return data as TResponse;
+  return data as T;
 }
+
+export const apiClient = {
+  get<T>(endpoint: string, options?: RequestOptions): Promise<T> {
+    return request<T>(endpoint, { ...options, method: 'GET' });
+  },
+
+  post<T>(
+    endpoint: string,
+    body?: unknown,
+    options?: RequestOptions,
+  ): Promise<T> {
+    return request<T>(endpoint, { ...options, method: 'POST', body });
+  },
+
+  patch<T>(
+    endpoint: string,
+    body?: unknown,
+    options?: RequestOptions,
+  ): Promise<T> {
+    return request<T>(endpoint, { ...options, method: 'PATCH', body });
+  },
+
+  delete<T>(endpoint: string, options?: RequestOptions): Promise<T> {
+    return request<T>(endpoint, { ...options, method: 'DELETE' });
+  },
+};
