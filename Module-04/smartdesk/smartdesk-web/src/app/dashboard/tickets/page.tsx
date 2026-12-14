@@ -10,6 +10,7 @@ import {
   type TicketStatus,
 } from '@/lib/endpoints/tickets.api';
 
+
 const STATUS_OPTIONS: TicketStatus[] = [
   'OPEN',
   'IN_PROGRESS',

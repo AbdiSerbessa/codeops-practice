@@ -9,7 +9,11 @@ import React, {
   useState,
 } from 'react';
 import { ApiError } from '@/lib/api-client';
-import { authApi, type LoginDto } from '@/lib/endpoints/auth.api';
+import {
+  authApi,
+  type LoginDto,
+  type RegisterDto,
+} from '@/lib/endpoints/auth.api';
 import type { AuthUser, UserRole } from '@/types/api.types';
 
 const ACCESS_TOKEN_KEY = 'smartdesk_access_token';
@@ -22,6 +26,7 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (credentials: LoginDto) => Promise<void>;
+  register: (payload: RegisterDto) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -164,6 +169,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [persistSession],
   );
 
+  const register = useCallback(
+    async (payload: RegisterDto) => {
+      const response = await authApi.register(payload);
+      await persistSession(
+        response.accessToken,
+        response.refreshToken,
+        response.user,
+      );
+    },
+    [persistSession],
+  );
+
   const logout = useCallback(async () => {
     const savedRefresh = localStorage.getItem(REFRESH_TOKEN_KEY);
     const currentAccess = token;
@@ -184,9 +201,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isAuthenticated: Boolean(token && user),
       isLoading,
       login,
+      register,
       logout,
     }),
-    [user, token, isLoading, login, logout],
+    [user, token, isLoading, login, register, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

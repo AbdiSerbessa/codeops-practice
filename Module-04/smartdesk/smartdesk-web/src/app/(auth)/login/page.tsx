@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError } from '@/lib/api-client';
@@ -101,6 +102,13 @@ export default function LoginPage() {
             {isSubmitting ? 'Signing in...' : 'Sign in'}
           </button>
         </form>
+
+        <p className="mt-4 text-center text-sm text-slate-400">
+          Don&apos;t have an account?{' '}
+          <Link href="/register" className="font-medium text-sky-400 hover:text-sky-300">
+            Create an account
+          </Link>
+        </p>
       </div>
     </main>
   );

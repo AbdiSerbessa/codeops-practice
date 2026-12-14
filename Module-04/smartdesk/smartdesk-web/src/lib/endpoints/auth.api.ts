@@ -7,9 +7,9 @@ export interface LoginDto {
 }
 
 export interface RegisterDto {
+  name: string;
   email: string;
   password: string;
-  name?: string;
 }
 
 export interface RefreshTokenDto {
@@ -27,9 +27,9 @@ export const authApi = {
     return apiClient.post<AuthResponse>('/auth/login', credentials);
   },
 
-  register(payload: RegisterDto): Promise<AuthResponse> {
-    return apiClient.post<AuthResponse>('/auth/register', payload);
-  },
+  register(payload: RegisterDto) {
+  return apiClient.post<AuthResponse>('/auth/register', payload);
+},
 
   refresh(payload: RefreshTokenDto): Promise<AuthResponse> {
     return apiClient.post<AuthResponse>('/auth/refresh', payload);
