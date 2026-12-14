@@ -8,8 +8,11 @@ import {
   Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { and, asc, desc, eq, ilike, or, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { JwtUserPayload } from '../auth/decorators/auth.decorators.js';
+import { DRIZZLE_DB, type AppDb } from '../db/db.module.js';
+import { tickets } from '../db/schema.js';
 import { QueueService } from '../realtime/queue.service.js';
 import {
   AssignTicketDto,
@@ -80,20 +83,40 @@ class KeyedMutex {
   }
 }
 
+type TicketRow = typeof tickets.$inferSelect;
+
+function toTicketRecord(row: TicketRow): TicketRecord {
+  return {
+    id: row.id,
+    subject: row.subject,
+    description: row.description,
+    status: row.status as TicketStatus,
+    priority: row.priority as TicketPriority,
+    category: row.category as TicketCategory,
+    requesterId: row.requesterId,
+    assigneeId: row.assigneeId,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
 @Injectable()
 export class TicketsService {
-  private readonly tickets = new Map<string, TicketRecord>();
   private readonly assignmentMutex = new KeyedMutex();
 
   constructor(
+    @Inject(DRIZZLE_DB) private readonly db: AppDb,
     @Optional()
     @Inject(forwardRef(() => QueueService))
     private readonly queueService?: QueueService,
   ) {}
 
-  create(dto: CreateTicketDto, currentUser: JwtUserPayload): TicketRecord {
-    const now = new Date().toISOString();
-    const ticket: TicketRecord = {
+  async create(
+    dto: CreateTicketDto,
+    currentUser: JwtUserPayload,
+  ): Promise<TicketRecord> {
+    const now = new Date();
+    const record: TicketRecord = {
       id: randomUUID(),
       subject: dto.subject.trim(),
       description: dto.description.trim(),
@@ -102,77 +125,96 @@ export class TicketsService {
       category: dto.category ?? 'OTHER',
       requesterId: currentUser.sub,
       assigneeId: null,
-      createdAt: now,
-      updatedAt: now,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
     };
 
-    this.tickets.set(ticket.id, ticket);
+    const [inserted] = await this.db
+      .insert(tickets)
+      .values({
+        id: record.id,
+        subject: record.subject,
+        description: record.description,
+        status: record.status,
+        priority: record.priority,
+        category: record.category,
+        requesterId: record.requesterId,
+        assigneeId: record.assigneeId,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+
+    const created = toTicketRecord(inserted);
     this.queueService?.enqueue('TICKET_CREATED', {
-      ticketId: ticket.id,
-      requesterId: ticket.requesterId,
-      status: ticket.status,
-      priority: ticket.priority,
-      category: ticket.category,
-      subject: ticket.subject,
+      ticketId: created.id,
+      requesterId: created.requesterId,
+      status: created.status,
+      priority: created.priority,
+      category: created.category,
+      subject: created.subject,
     });
 
-    return ticket;
+    return created;
   }
 
-  findAll(
+  async findAll(
     currentUser: JwtUserPayload,
     query: TicketQueryDto = {},
-  ): PaginatedTickets {
+  ): Promise<PaginatedTickets> {
     const isStaff =
       currentUser.role === 'ADMIN' || currentUser.role === 'AGENT';
-    let results = Array.from(this.tickets.values());
+    const conditions: SQL[] = [];
 
     if (!isStaff) {
-      results = results.filter(
-        (ticket) => ticket.requesterId === currentUser.sub,
-      );
+      conditions.push(eq(tickets.requesterId, currentUser.sub));
     }
-
     if (query.status) {
-      results = results.filter((ticket) => ticket.status === query.status);
+      conditions.push(eq(tickets.status, query.status));
     }
-
     if (query.priority) {
-      results = results.filter((ticket) => ticket.priority === query.priority);
+      conditions.push(eq(tickets.priority, query.priority));
     }
-
     if (query.category) {
-      results = results.filter((ticket) => ticket.category === query.category);
+      conditions.push(eq(tickets.category, query.category));
     }
-
     if (query.assigneeId) {
-      results = results.filter(
-        (ticket) => ticket.assigneeId === query.assigneeId,
-      );
+      conditions.push(eq(tickets.assigneeId, query.assigneeId));
     }
-
     if (query.search?.trim()) {
-      const term = query.search.trim().toLowerCase();
-      results = results.filter(
-        (ticket) =>
-          ticket.subject.toLowerCase().includes(term) ||
-          ticket.description.toLowerCase().includes(term),
+      const term = `%${query.search.trim()}%`;
+      const searchCondition = or(
+        ilike(tickets.subject, term),
+        ilike(tickets.description, term),
       );
+      if (searchCondition) {
+        conditions.push(searchCondition);
+      }
     }
 
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+    const orderDirection = query.sortOrder === 'asc' ? asc : desc;
+
+    const rows = await this.db
+      .select()
+      .from(tickets)
+      .where(whereClause)
+      .orderBy(orderDirection(tickets.createdAt));
+
+    let results = rows.map(toTicketRecord);
     const sortBy = query.sortBy ?? 'createdAt';
     const direction = query.sortOrder === 'asc' ? 1 : -1;
 
-    results.sort((a, b) => {
-      if (sortBy === 'priority') {
+    if (sortBy === 'priority') {
+      results.sort((a, b) => {
         const diff = PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority];
         if (diff !== 0) return diff * direction;
-      }
-      return (
-        (new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()) *
-        direction
-      );
-    });
+        return (
+          (new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()) *
+          direction
+        );
+      });
+    }
 
     const page = query.page ?? 1;
     const limit = query.limit ?? 10;
@@ -189,12 +231,13 @@ export class TicketsService {
     };
   }
 
-  findOne(id: string, currentUser: JwtUserPayload): TicketRecord {
-    const ticket = this.tickets.get(id);
-    if (!ticket) {
+  async findOne(id: string, currentUser: JwtUserPayload): Promise<TicketRecord> {
+    const [row] = await this.db.select().from(tickets).where(eq(tickets.id, id));
+    if (!row) {
       throw new NotFoundException(`Ticket ${id} not found`);
     }
 
+    const ticket = toTicketRecord(row);
     this.assertCanAccess(ticket, currentUser);
     return ticket;
   }
@@ -206,39 +249,45 @@ export class TicketsService {
   ): Promise<TicketRecord> {
     this.assertStaff(currentUser, 'Only AGENT or ADMIN users can assign tickets');
 
-    return this.assignmentMutex.runExclusive(id, () => {
-      // Re-read inside the critical section to prevent double assignment races
-      const ticket = this.tickets.get(id);
-      if (!ticket) {
-        throw new NotFoundException(`Ticket ${id} not found`);
-      }
+    return this.assignmentMutex.runExclusive(id, async () => {
+      const updated = await this.db.transaction(async (tx) => {
+        const [row] = await tx.select().from(tickets).where(eq(tickets.id, id));
+        if (!row) {
+          throw new NotFoundException(`Ticket ${id} not found`);
+        }
 
-      if (ticket.status === 'CLOSED') {
-        throw new ConflictException('Cannot assign a closed ticket');
-      }
+        const ticket = toTicketRecord(row);
+        if (ticket.status === 'CLOSED') {
+          throw new ConflictException('Cannot assign a closed ticket');
+        }
 
-      const targetAssigneeId = dto.assigneeId?.trim() || currentUser.sub;
+        const targetAssigneeId = dto.assigneeId?.trim() || currentUser.sub;
+        if (
+          ticket.assigneeId !== null &&
+          ticket.assigneeId !== targetAssigneeId
+        ) {
+          throw new ConflictException(
+            `Ticket is already assigned to ${ticket.assigneeId}`,
+          );
+        }
 
-      if (
-        ticket.assigneeId !== null &&
-        ticket.assigneeId !== targetAssigneeId
-      ) {
-        throw new ConflictException(
-          `Ticket is already assigned to ${ticket.assigneeId}`,
-        );
-      }
+        const nextStatus: TicketStatus =
+          ticket.status === 'OPEN' ? 'IN_PROGRESS' : ticket.status;
+        const now = new Date();
 
-      const nextStatus: TicketStatus =
-        ticket.status === 'OPEN' ? 'IN_PROGRESS' : ticket.status;
+        const [saved] = await tx
+          .update(tickets)
+          .set({
+            assigneeId: targetAssigneeId,
+            status: nextStatus,
+            updatedAt: now,
+          })
+          .where(eq(tickets.id, id))
+          .returning();
 
-      const updated: TicketRecord = {
-        ...ticket,
-        assigneeId: targetAssigneeId,
-        status: nextStatus,
-        updatedAt: new Date().toISOString(),
-      };
+        return toTicketRecord(saved);
+      });
 
-      this.tickets.set(id, updated);
       this.queueService?.enqueue('TICKET_UPDATED', {
         ticketId: updated.id,
         requesterId: updated.requesterId,
@@ -252,26 +301,30 @@ export class TicketsService {
     });
   }
 
-  changeStatus(
+  async changeStatus(
     id: string,
     nextStatus: TicketStatus,
     currentUser: JwtUserPayload,
-  ): TicketRecord {
+  ): Promise<TicketRecord> {
     this.assertStaff(
       currentUser,
       'Only AGENT or ADMIN users can change ticket status',
     );
 
-    const ticket = this.findOne(id, currentUser);
+    const ticket = await this.findOne(id, currentUser);
     this.assertValidTransition(ticket.status, nextStatus);
 
-    const updated: TicketRecord = {
-      ...ticket,
-      status: nextStatus,
-      updatedAt: new Date().toISOString(),
-    };
+    const now = new Date();
+    const [saved] = await this.db
+      .update(tickets)
+      .set({
+        status: nextStatus,
+        updatedAt: now,
+      })
+      .where(eq(tickets.id, id))
+      .returning();
 
-    this.tickets.set(id, updated);
+    const updated = toTicketRecord(saved);
     this.queueService?.enqueue('TICKET_UPDATED', {
       ticketId: updated.id,
       requesterId: updated.requesterId,
@@ -284,12 +337,12 @@ export class TicketsService {
     return updated;
   }
 
-  update(
+  async update(
     id: string,
     dto: UpdateTicketDto,
     currentUser: JwtUserPayload,
-  ): TicketRecord {
-    const ticket = this.findOne(id, currentUser);
+  ): Promise<TicketRecord> {
+    const ticket = await this.findOne(id, currentUser);
 
     const isStaff =
       currentUser.role === 'ADMIN' || currentUser.role === 'AGENT';
@@ -303,22 +356,26 @@ export class TicketsService {
       this.assertValidTransition(ticket.status, dto.status);
     }
 
-    const updated: TicketRecord = {
-      ...ticket,
-      subject: dto.subject !== undefined ? dto.subject.trim() : ticket.subject,
-      description:
-        dto.description !== undefined
-          ? dto.description.trim()
-          : ticket.description,
-      status: dto.status ?? ticket.status,
-      priority: dto.priority ?? ticket.priority,
-      category: dto.category ?? ticket.category,
-      assigneeId:
-        dto.assigneeId !== undefined ? dto.assigneeId : ticket.assigneeId,
-      updatedAt: new Date().toISOString(),
-    };
+    const now = new Date();
+    const [saved] = await this.db
+      .update(tickets)
+      .set({
+        subject: dto.subject !== undefined ? dto.subject.trim() : ticket.subject,
+        description:
+          dto.description !== undefined
+            ? dto.description.trim()
+            : ticket.description,
+        status: dto.status ?? ticket.status,
+        priority: dto.priority ?? ticket.priority,
+        category: dto.category ?? ticket.category,
+        assigneeId:
+          dto.assigneeId !== undefined ? dto.assigneeId : ticket.assigneeId,
+        updatedAt: now,
+      })
+      .where(eq(tickets.id, id))
+      .returning();
 
-    this.tickets.set(id, updated);
+    const updated = toTicketRecord(saved);
     this.queueService?.enqueue('TICKET_UPDATED', {
       ticketId: updated.id,
       requesterId: updated.requesterId,
@@ -331,23 +388,24 @@ export class TicketsService {
     return updated;
   }
 
-  remove(
+  async remove(
     id: string,
     currentUser: JwtUserPayload,
-  ): { deleted: boolean; id: string } {
-    const ticket = this.findOne(id, currentUser);
+  ): Promise<{ deleted: boolean; id: string }> {
+    const ticket = await this.findOne(id, currentUser);
     const isStaff =
       currentUser.role === 'ADMIN' || currentUser.role === 'AGENT';
     if (!isStaff && ticket.requesterId !== currentUser.sub) {
       throw new ForbiddenException('Cannot delete another user’s ticket');
     }
 
-    this.tickets.delete(id);
+    await this.db.delete(tickets).where(eq(tickets.id, id));
     return { deleted: true, id };
   }
 
-  getRawTicket(id: string): TicketRecord | undefined {
-    return this.tickets.get(id);
+  async getRawTicket(id: string): Promise<TicketRecord | undefined> {
+    const [row] = await this.db.select().from(tickets).where(eq(tickets.id, id));
+    return row ? toTicketRecord(row) : undefined;
   }
 
   private assertValidTransition(

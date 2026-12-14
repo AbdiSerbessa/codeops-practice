@@ -83,10 +83,10 @@ export class RealtimeModule implements OnModuleInit {
       assigneeId?: string | null;
       status: string;
       updatedBy?: string;
-    }>('TICKET_UPDATED', (job) => {
+    }>('TICKET_UPDATED', async (job) => {
       const { ticketId, requesterId, assigneeId, status, updatedBy } =
         job.payload;
-      const ticket = this.ticketsService.getRawTicket(ticketId);
+      const ticket = await this.ticketsService.getRawTicket(ticketId);
       const subject = ticket?.subject ? `"${ticket.subject}"` : ticketId;
 
       const recipients = this.collectRecipients(
@@ -112,9 +112,9 @@ export class RealtimeModule implements OnModuleInit {
       ticketId: string;
       authorId: string;
       isInternal?: boolean;
-    }>('COMMENT_ADDED', (job) => {
+    }>('COMMENT_ADDED', async (job) => {
       const { ticketId, authorId, isInternal } = job.payload;
-      const ticket = this.ticketsService.getRawTicket(ticketId);
+      const ticket = await this.ticketsService.getRawTicket(ticketId);
       if (!ticket) return;
 
       const subject = `"${ticket.subject}"`;
@@ -141,9 +141,9 @@ export class RealtimeModule implements OnModuleInit {
       ticketId: string;
       uploaderId: string;
       originalName?: string;
-    }>('ATTACHMENT_ADDED', (job) => {
+    }>('ATTACHMENT_ADDED', async (job) => {
       const { ticketId, uploaderId, originalName } = job.payload;
-      const ticket = this.ticketsService.getRawTicket(ticketId);
+      const ticket = await this.ticketsService.getRawTicket(ticketId);
       if (!ticket) return;
 
       const recipients = this.collectRecipients(

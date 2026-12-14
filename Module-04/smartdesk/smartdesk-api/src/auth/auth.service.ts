@@ -1,14 +1,18 @@
 import {
   ConflictException,
+  Inject,
   Injectable,
+  NotFoundException,
   OnModuleInit,
   UnauthorizedException,
-  NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
-import { randomUUID } from 'node:crypto';
+import { and, eq, gt, isNull } from 'drizzle-orm';
+import { createHash, randomUUID } from 'node:crypto';
+import { DRIZZLE_DB, type AppDb } from '../db/db.module.js';
+import { refreshTokens } from '../db/schema.js';
 import { JwtUserPayload, UserRole } from './decorators/auth.decorators.js';
 import { LoginDto, RegisterDto } from './dto/auth.dto.js';
 
@@ -21,16 +25,14 @@ export type StoredUser = {
   createdAt: string;
 };
 
-type RefreshTokenRecord = {
-  userId: string;
-  expiresAt: number;
-};
+function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
 
 @Injectable()
 export class AuthService implements OnModuleInit {
   private readonly usersById = new Map<string, StoredUser>();
   private readonly userIdByEmail = new Map<string, string>();
-  private readonly refreshTokens = new Map<string, RefreshTokenRecord>();
 
   private readonly accessSecret: string;
   private readonly refreshSecret: string;
@@ -38,6 +40,7 @@ export class AuthService implements OnModuleInit {
   private readonly refreshExpiresIn: string;
 
   constructor(
+    @Inject(DRIZZLE_DB) private readonly db: AppDb,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
   ) {
@@ -163,12 +166,6 @@ export class AuthService implements OnModuleInit {
   }
 
   async refresh(refreshToken: string) {
-    const record = this.refreshTokens.get(refreshToken);
-    if (!record || record.expiresAt <= Date.now()) {
-      this.refreshTokens.delete(refreshToken);
-      throw new UnauthorizedException('Invalid or expired refresh token');
-    }
-
     let payload: JwtUserPayload;
     try {
       payload = await this.jwtService.verifyAsync<JwtUserPayload>(
@@ -176,17 +173,44 @@ export class AuthService implements OnModuleInit {
         { secret: this.refreshSecret },
       );
     } catch {
-      this.refreshTokens.delete(refreshToken);
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
-    // Rotate token: consume old token immediately
-    this.refreshTokens.delete(refreshToken);
-
-    const user = this.usersById.get(payload.sub);
-    if (!user) {
-      throw new UnauthorizedException('User no longer exists');
+    if (!payload.jti) {
+      throw new UnauthorizedException('Invalid or expired refresh token');
     }
+
+    const now = new Date();
+    const incomingHash = hashToken(refreshToken);
+
+    const user = await this.db.transaction(async (tx) => {
+      const [stored] = await tx
+        .select()
+        .from(refreshTokens)
+        .where(
+          and(
+            eq(refreshTokens.tokenId, payload.jti!),
+            isNull(refreshTokens.revokedAt),
+            gt(refreshTokens.expiresAt, now),
+          ),
+        );
+
+      if (!stored || stored.tokenHash !== incomingHash) {
+        throw new UnauthorizedException('Invalid or expired refresh token');
+      }
+
+      await tx
+        .update(refreshTokens)
+        .set({ revokedAt: now })
+        .where(eq(refreshTokens.tokenId, payload.jti!));
+
+      const foundUser = this.usersById.get(payload.sub);
+      if (!foundUser) {
+        throw new UnauthorizedException('User no longer exists');
+      }
+
+      return foundUser;
+    });
 
     const tokens = await this.issueTokenPair(user);
     return {
@@ -197,7 +221,25 @@ export class AuthService implements OnModuleInit {
 
   async logout(refreshToken?: string): Promise<{ message: string }> {
     if (refreshToken) {
-      this.refreshTokens.delete(refreshToken);
+      try {
+        const payload = await this.jwtService.verifyAsync<JwtUserPayload>(
+          refreshToken,
+          { secret: this.refreshSecret },
+        );
+        if (payload.jti) {
+          await this.db
+            .update(refreshTokens)
+            .set({ revokedAt: new Date() })
+            .where(
+              and(
+                eq(refreshTokens.tokenId, payload.jti),
+                isNull(refreshTokens.revokedAt),
+              ),
+            );
+        }
+      } catch {
+        // Ignore already-expired or invalid token on logout
+      }
     }
     return { message: 'Logged out successfully' };
   }
@@ -209,6 +251,7 @@ export class AuthService implements OnModuleInit {
     }
     return this.sanitizeUser(user);
   }
+
   listUsers() {
     return Array.from(this.usersById.values()).map((user) =>
       this.sanitizeUser(user),
@@ -235,7 +278,6 @@ export class AuthService implements OnModuleInit {
     return this.sanitizeUser(updated);
   }
 
-
   private async issueTokenPair(user: StoredUser) {
     const jti = randomUUID();
     const payload: JwtUserPayload = {
@@ -256,9 +298,14 @@ export class AuthService implements OnModuleInit {
     });
 
     const ttlMs = this.parseDurationToMs(this.refreshExpiresIn, 7 * 86400_000);
-    this.refreshTokens.set(refreshToken, {
+    const expiresAt = new Date(Date.now() + ttlMs);
+
+    await this.db.insert(refreshTokens).values({
+      tokenId: jti,
       userId: user.id,
-      expiresAt: Date.now() + ttlMs,
+      tokenHash: hashToken(refreshToken),
+      expiresAt,
+      revokedAt: null,
     });
 
     return {

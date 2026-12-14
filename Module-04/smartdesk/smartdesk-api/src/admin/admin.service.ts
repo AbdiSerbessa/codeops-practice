@@ -25,13 +25,16 @@ export class AdminService {
     return this.authService.updateUserRole(userId, role);
   }
 
-  getStats() {
+  async getStats() {
     const users = this.authService.listUsers();
-    const tickets = this.ticketsService.findAll({
-      sub: 'admin-stats',
-      email: 'admin@smartdesk.local',
-      role: 'ADMIN',
-    }, { page: 1, limit: 10_000 }).items;
+    const { items: tickets } = await this.ticketsService.findAll(
+      {
+        sub: 'admin-stats',
+        email: 'admin@smartdesk.local',
+        role: 'ADMIN',
+      },
+      { page: 1, limit: 10_000 },
+    );
 
     const byStatus = {
       OPEN: tickets.filter((t) => t.status === 'OPEN').length,

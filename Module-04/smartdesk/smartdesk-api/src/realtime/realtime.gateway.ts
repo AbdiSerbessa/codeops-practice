@@ -104,7 +104,7 @@ export class RealtimeGateway
     }
 
     try {
-      this.ticketsService.findOne(data.ticketId, user);
+      await this.ticketsService.findOne(data.ticketId, user);
     } catch (err) {
       throw new WsException(
         err instanceof Error ? err.message : 'Unable to join ticket room',

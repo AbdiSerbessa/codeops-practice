@@ -33,13 +33,13 @@ export class CommentsService {
     private readonly queueService?: QueueService,
   ) {}
 
-  create(
+  async create(
     ticketId: string,
     dto: CreateCommentDto,
     currentUser: JwtUserPayload,
-  ): CommentRecord {
+  ): Promise<CommentRecord> {
     // Verifies ticket exists and user can access it
-    this.ticketsService.findOne(ticketId, currentUser);
+    await this.ticketsService.findOne(ticketId, currentUser);
 
     const isStaff = currentUser.role === 'ADMIN' || currentUser.role === 'AGENT';
     const wantsInternal = Boolean(dto.isInternal);
@@ -75,12 +75,12 @@ export class CommentsService {
     return comment;
   }
 
-  findAllByTicket(
+  async findAllByTicket(
     ticketId: string,
     currentUser: JwtUserPayload,
-  ): CommentRecord[] {
+  ): Promise<CommentRecord[]> {
     // Verifies ticket exists and user can access it
-    this.ticketsService.findOne(ticketId, currentUser);
+    await this.ticketsService.findOne(ticketId, currentUser);
 
     const isStaff = currentUser.role === 'ADMIN' || currentUser.role === 'AGENT';
     const list = this.commentsByTicket.get(ticketId) ?? [];
@@ -92,12 +92,12 @@ export class CommentsService {
     return list.filter((comment) => !comment.isInternal);
   }
 
-  remove(
+  async remove(
     ticketId: string,
     commentId: string,
     currentUser: JwtUserPayload,
-  ): { deleted: boolean; id: string } {
-    this.ticketsService.findOne(ticketId, currentUser);
+  ): Promise<{ deleted: boolean; id: string }> {
+    await this.ticketsService.findOne(ticketId, currentUser);
 
     const list = this.commentsByTicket.get(ticketId) ?? [];
     const index = list.findIndex((c) => c.id === commentId);

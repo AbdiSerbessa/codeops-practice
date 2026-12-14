@@ -85,7 +85,7 @@ export class AttachmentsService {
     }
 
     try {
-      this.ticketsService.findOne(ticketId, currentUser);
+      await this.ticketsService.findOne(ticketId, currentUser);
 
       const rawBuffer = await this.readUploadedBuffer(file);
       if (rawBuffer.byteLength === 0) {
@@ -157,21 +157,21 @@ export class AttachmentsService {
     }
   }
 
-  findAllByTicket(
+  async findAllByTicket(
     ticketId: string,
     currentUser: JwtUserPayload,
-  ): AttachmentRecord[] {
-    this.ticketsService.findOne(ticketId, currentUser);
+  ): Promise<AttachmentRecord[]> {
+    await this.ticketsService.findOne(ticketId, currentUser);
     const list = this.attachmentsByTicket.get(ticketId) ?? [];
     return list.map((item) => this.sanitize(item));
   }
 
-  getDownloadInfo(
+  async getDownloadInfo(
     ticketId: string,
     attachmentId: string,
     currentUser: JwtUserPayload,
-  ): AttachmentRecord {
-    this.ticketsService.findOne(ticketId, currentUser);
+  ): Promise<AttachmentRecord> {
+    await this.ticketsService.findOne(ticketId, currentUser);
 
     const list = this.attachmentsByTicket.get(ticketId) ?? [];
     const record = list.find((a) => a.id === attachmentId);
@@ -184,12 +184,12 @@ export class AttachmentsService {
     return record;
   }
 
-  remove(
+  async remove(
     ticketId: string,
     attachmentId: string,
     currentUser: JwtUserPayload,
-  ): { deleted: boolean; id: string } {
-    this.ticketsService.findOne(ticketId, currentUser);
+  ): Promise<{ deleted: boolean; id: string }> {
+    await this.ticketsService.findOne(ticketId, currentUser);
 
     const list = this.attachmentsByTicket.get(ticketId) ?? [];
     const index = list.findIndex((a) => a.id === attachmentId);
