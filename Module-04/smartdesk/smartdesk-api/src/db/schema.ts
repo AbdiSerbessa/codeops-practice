@@ -1,4 +1,5 @@
 import {
+  boolean,
   integer,
   jsonb,
   pgTable,
@@ -35,7 +36,9 @@ export const comments = pgTable('comments', {
     .notNull()
     .references(() => tickets.id, { onDelete: 'cascade' }),
   authorId: text('author_id').notNull(),
+  authorRole: text('author_role').notNull().default('CUSTOMER'),
   body: text('body').notNull(),
+  isInternal: boolean('is_internal').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 

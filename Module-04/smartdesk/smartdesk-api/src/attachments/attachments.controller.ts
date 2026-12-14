@@ -70,7 +70,9 @@ export class AttachmentsController {
           cb(null, uploadDir);
         },
         filename: (_req, file, cb) => {
-          const safeExt = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '');
+          const safeExt = path
+            .extname(file.originalname)
+            .replace(/[^a-zA-Z0-9.]/g, '');
           cb(null, `${randomUUID()}${safeExt}`);
         },
       }),
@@ -105,13 +107,13 @@ export class AttachmentsController {
 
   @Get(':attachmentId/download')
   @ApiOperation({ summary: 'Download a ticket attachment' })
-  download(
+  async download(
     @Param('ticketId') ticketId: string,
     @Param('attachmentId') attachmentId: string,
     @CurrentUser() user: JwtUserPayload,
     @Res() res: Response,
   ) {
-    const record = this.attachmentsService.getDownloadInfo(
+    const record = await this.attachmentsService.getDownloadInfo(
       ticketId,
       attachmentId,
       user,
