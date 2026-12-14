@@ -9,10 +9,10 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { DRIZZLE_DB, type AppDb } from '../db/db.module.js';
-import { refreshTokens } from '../db/schema.js';
+import { refreshTokens, users } from '../db/schema.js';
 import { JwtUserPayload, UserRole } from './decorators/auth.decorators.js';
 import { LoginDto, RegisterDto } from './dto/auth.dto.js';
 
@@ -25,15 +25,25 @@ export type StoredUser = {
   createdAt: string;
 };
 
+type UserRow = typeof users.$inferSelect;
+
+function toStoredUser(row: UserRow): StoredUser {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    passwordHash: row.passwordHash,
+    role: row.role as UserRole,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
 @Injectable()
 export class AuthService implements OnModuleInit {
-  private readonly usersById = new Map<string, StoredUser>();
-  private readonly userIdByEmail = new Map<string, string>();
-
   private readonly accessSecret: string;
   private readonly refreshSecret: string;
   private readonly accessExpiresIn: string;
@@ -95,48 +105,57 @@ export class AuthService implements OnModuleInit {
 
     for (const seed of seeds) {
       const normalized = seed.email.toLowerCase();
-      if (!this.userIdByEmail.has(normalized)) {
-        const id = randomUUID();
+      const [existing] = await this.db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, normalized));
+
+      if (!existing) {
         const passwordHash = await argon2.hash(seed.password, {
           type: argon2.argon2id,
         });
-        const user: StoredUser = {
-          id,
-          name: seed.name,
-          email: normalized,
-          passwordHash,
-          role: seed.role,
-          createdAt: new Date().toISOString(),
-        };
-        this.usersById.set(id, user);
-        this.userIdByEmail.set(normalized, id);
+
+        await this.db
+          .insert(users)
+          .values({
+            id: randomUUID(),
+            name: seed.name,
+            email: normalized,
+            passwordHash,
+            role: seed.role,
+          })
+          .onConflictDoNothing({ target: users.email });
       }
     }
   }
 
   async register(dto: RegisterDto) {
     const normalizedEmail = dto.email.trim().toLowerCase();
-    if (this.userIdByEmail.has(normalizedEmail)) {
+    const [existing] = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, normalizedEmail));
+
+    if (existing) {
       throw new ConflictException('Email is already registered');
     }
 
-    const id = randomUUID();
     const passwordHash = await argon2.hash(dto.password, {
       type: argon2.argon2id,
     });
 
-    const user: StoredUser = {
-      id,
-      name: dto.name.trim(),
-      email: normalizedEmail,
-      passwordHash,
-      role: 'CUSTOMER',
-      createdAt: new Date().toISOString(),
-    };
+    const [inserted] = await this.db
+      .insert(users)
+      .values({
+        id: randomUUID(),
+        name: dto.name.trim(),
+        email: normalizedEmail,
+        passwordHash,
+        role: 'CUSTOMER',
+      })
+      .returning();
 
-    this.usersById.set(id, user);
-    this.userIdByEmail.set(normalizedEmail, id);
-
+    const user = toStoredUser(inserted);
     const tokens = await this.issueTokenPair(user);
     return {
       user: this.sanitizeUser(user),
@@ -146,18 +165,21 @@ export class AuthService implements OnModuleInit {
 
   async login(dto: LoginDto) {
     const normalizedEmail = dto.email.trim().toLowerCase();
-    const userId = this.userIdByEmail.get(normalizedEmail);
-    const user = userId ? this.usersById.get(userId) : undefined;
+    const [row] = await this.db
+      .select()
+      .from(users)
+      .where(eq(users.email, normalizedEmail));
 
-    if (!user) {
+    if (!row) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    const validPassword = await argon2.verify(user.passwordHash, dto.password);
+    const validPassword = await argon2.verify(row.passwordHash, dto.password);
     if (!validPassword) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
+    const user = toStoredUser(row);
     const tokens = await this.issueTokenPair(user);
     return {
       user: this.sanitizeUser(user),
@@ -204,12 +226,16 @@ export class AuthService implements OnModuleInit {
         .set({ revokedAt: now })
         .where(eq(refreshTokens.tokenId, payload.jti!));
 
-      const foundUser = this.usersById.get(payload.sub);
+      const [foundUser] = await tx
+        .select()
+        .from(users)
+        .where(eq(users.id, payload.sub));
+
       if (!foundUser) {
         throw new UnauthorizedException('User no longer exists');
       }
 
-      return foundUser;
+      return toStoredUser(foundUser);
     });
 
     const tokens = await this.issueTokenPair(user);
@@ -244,38 +270,49 @@ export class AuthService implements OnModuleInit {
     return { message: 'Logged out successfully' };
   }
 
-  getProfile(userId: string) {
-    const user = this.usersById.get(userId);
-    if (!user) {
+  async getProfile(userId: string) {
+    const [row] = await this.db
+      .select()
+      .from(users)
+      .where(eq(users.id, userId));
+
+    if (!row) {
       throw new UnauthorizedException('User not found');
     }
-    return this.sanitizeUser(user);
+    return this.sanitizeUser(toStoredUser(row));
   }
 
-  listUsers() {
-    return Array.from(this.usersById.values()).map((user) =>
-      this.sanitizeUser(user),
-    );
+  async listUsers() {
+    const rows = await this.db
+      .select()
+      .from(users)
+      .orderBy(asc(users.createdAt));
+
+    return rows.map((row) => this.sanitizeUser(toStoredUser(row)));
   }
 
-  getUsersByRole(role: UserRole) {
-    return Array.from(this.usersById.values())
-      .filter((user) => user.role === role)
-      .map((user) => this.sanitizeUser(user));
+  async getUsersByRole(role: UserRole) {
+    const rows = await this.db
+      .select()
+      .from(users)
+      .where(eq(users.role, role))
+      .orderBy(asc(users.createdAt));
+
+    return rows.map((row) => this.sanitizeUser(toStoredUser(row)));
   }
 
-  updateUserRole(userId: string, role: UserRole) {
-    const user = this.usersById.get(userId);
-    if (!user) {
+  async updateUserRole(userId: string, role: UserRole) {
+    const [updated] = await this.db
+      .update(users)
+      .set({ role })
+      .where(eq(users.id, userId))
+      .returning();
+
+    if (!updated) {
       throw new NotFoundException(`User ${userId} not found`);
     }
 
-    const updated: StoredUser = {
-      ...user,
-      role,
-    };
-    this.usersById.set(userId, updated);
-    return this.sanitizeUser(updated);
+    return this.sanitizeUser(toStoredUser(updated));
   }
 
   private async issueTokenPair(user: StoredUser) {

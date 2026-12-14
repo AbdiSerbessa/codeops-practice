@@ -26,7 +26,7 @@ export class AdminService {
   }
 
   async getStats() {
-    const users = this.authService.listUsers();
+    const users = await this.authService.listUsers();
     const { items: tickets } = await this.ticketsService.findAll(
       {
         sub: 'admin-stats',
