@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AttachmentsService } from '../../src/attachments/attachments.service.js';
 import type { JwtUserPayload } from '../../src/auth/decorators/auth.decorators.js';
+import type { AppDb } from '../../src/db/db.module.js';
 import type { TicketsService } from '../../src/tickets/tickets.service.js';
 
 describe('AttachmentsService (unit)', () => {
@@ -21,15 +22,36 @@ describe('AttachmentsService (unit)', () => {
 
   beforeEach(() => {
     tempUploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smartdesk-unit-att-'));
-    const ticketsServiceMock = {
-      findOne: vi.fn(() => ({ id: 'ticket-1', requesterId: 'user-1' })),
+    const dbMock = {
+      insert: vi.fn(() => ({
+        values: vi.fn((vals: Record<string, unknown>) => ({
+          returning: vi.fn(async () => [
+            {
+              id: vals.id ?? '11111111-1111-1111-1111-111111111111',
+              ticketId: vals.ticketId ?? 'ticket-1',
+              uploaderId: vals.uploaderId ?? customerUser.sub,
+              fileName: vals.fileName ?? 'proof.png',
+              mimeType: vals.mimeType ?? 'image/png',
+              sizeBytes: vals.sizeBytes ?? 100,
+              storagePath: vals.storagePath ?? path.join(tempUploadDir, 'proof.png'),
+              createdAt: vals.createdAt ?? new Date(),
+            },
+          ]),
+        })),
+      })),
     };
+
+    const ticketsServiceMock = {
+      findOne: vi.fn(async () => ({ id: 'ticket-1', requesterId: 'user-1' })),
+    };
+
     const configService = new ConfigService({
       UPLOAD_DIR: tempUploadDir,
       MAX_UPLOAD_BYTES: 1024 * 1024,
     });
 
     service = new AttachmentsService(
+      dbMock as unknown as AppDb,
       ticketsServiceMock as unknown as TicketsService,
       configService,
     );

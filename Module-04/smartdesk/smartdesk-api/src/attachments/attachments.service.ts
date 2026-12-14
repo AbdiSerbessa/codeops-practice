@@ -1,4 +1,3 @@
-// src/attachments/attachments.service.ts
 import {
   BadRequestException,
   ForbiddenException,
@@ -9,12 +8,15 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { and, asc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import sharp from 'sharp';
 import 'multer';
 import type { JwtUserPayload } from '../auth/decorators/auth.decorators.js';
+import { DRIZZLE_DB, type AppDb } from '../db/db.module.js';
+import { attachments } from '../db/schema.js';
 import { QueueService } from '../realtime/queue.service.js';
 import { TicketsService } from '../tickets/tickets.service.js';
 
@@ -29,6 +31,8 @@ export type AttachmentRecord = {
   storagePath: string;
   createdAt: string;
 };
+
+type AttachmentRow = typeof attachments.$inferSelect;
 
 type DetectedFileKind =
   | {
@@ -45,13 +49,28 @@ type DetectedFileKind =
 
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 
+function toAttachmentRecord(row: AttachmentRow): AttachmentRecord {
+  const fullPath = path.resolve(row.storagePath);
+  return {
+    id: row.id,
+    ticketId: row.ticketId,
+    uploaderId: row.uploaderId,
+    originalName: row.fileName,
+    storedName: path.basename(fullPath),
+    mimeType: row.mimeType,
+    size: row.sizeBytes,
+    storagePath: fullPath,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
 @Injectable()
 export class AttachmentsService {
-  private readonly attachmentsByTicket = new Map<string, AttachmentRecord[]>();
   private readonly uploadDir: string;
   private readonly maxBytes: number;
 
   constructor(
+    @Inject(DRIZZLE_DB) private readonly db: AppDb,
     private readonly ticketsService: TicketsService,
     configService: ConfigService,
     @Optional()
@@ -123,32 +142,36 @@ export class AttachmentsService {
         this.safeUnlink(file.path);
       }
 
-      const record: AttachmentRecord = {
-        id: randomUUID(),
-        ticketId,
-        uploaderId: currentUser.sub,
-        originalName: path.basename(file.originalname),
-        storedName,
-        mimeType: detected.mimeType,
-        size: finalBuffer.byteLength,
-        storagePath: finalPath,
-        createdAt: new Date().toISOString(),
-      };
+      const id = randomUUID();
+      const now = new Date();
+      const originalName = path.basename(file.originalname);
 
-      const existing = this.attachmentsByTicket.get(ticketId) ?? [];
-      existing.push(record);
-      this.attachmentsByTicket.set(ticketId, existing);
+      const [inserted] = await this.db
+        .insert(attachments)
+        .values({
+          id,
+          ticketId,
+          uploaderId: currentUser.sub,
+          fileName: originalName,
+          mimeType: detected.mimeType,
+          sizeBytes: finalBuffer.byteLength,
+          storagePath: finalPath,
+          createdAt: now,
+        })
+        .returning();
+
+      const created = toAttachmentRecord(inserted);
 
       this.queueService?.enqueue('ATTACHMENT_ADDED', {
         ticketId,
-        attachmentId: record.id,
-        uploaderId: record.uploaderId,
-        originalName: record.originalName,
-        mimeType: record.mimeType,
-        size: record.size,
+        attachmentId: created.id,
+        uploaderId: created.uploaderId,
+        originalName: created.originalName,
+        mimeType: created.mimeType,
+        size: created.size,
       });
 
-      return this.sanitize(record);
+      return this.sanitize(created);
     } catch (err) {
       if (file.path) {
         this.safeUnlink(file.path);
@@ -162,8 +185,14 @@ export class AttachmentsService {
     currentUser: JwtUserPayload,
   ): Promise<AttachmentRecord[]> {
     await this.ticketsService.findOne(ticketId, currentUser);
-    const list = this.attachmentsByTicket.get(ticketId) ?? [];
-    return list.map((item) => this.sanitize(item));
+
+    const rows = await this.db
+      .select()
+      .from(attachments)
+      .where(eq(attachments.ticketId, ticketId))
+      .orderBy(asc(attachments.createdAt));
+
+    return rows.map((row) => this.sanitize(toAttachmentRecord(row)));
   }
 
   async getDownloadInfo(
@@ -173,15 +202,23 @@ export class AttachmentsService {
   ): Promise<AttachmentRecord> {
     await this.ticketsService.findOne(ticketId, currentUser);
 
-    const list = this.attachmentsByTicket.get(ticketId) ?? [];
-    const record = list.find((a) => a.id === attachmentId);
-    if (!record || !fs.existsSync(record.storagePath)) {
+    const [row] = await this.db
+      .select()
+      .from(attachments)
+      .where(
+        and(
+          eq(attachments.id, attachmentId),
+          eq(attachments.ticketId, ticketId),
+        ),
+      );
+
+    if (!row || !fs.existsSync(row.storagePath)) {
       throw new NotFoundException(
         `Attachment ${attachmentId} not found on ticket ${ticketId}`,
       );
     }
 
-    return record;
+    return toAttachmentRecord(row);
   }
 
   async remove(
@@ -191,22 +228,37 @@ export class AttachmentsService {
   ): Promise<{ deleted: boolean; id: string }> {
     await this.ticketsService.findOne(ticketId, currentUser);
 
-    const list = this.attachmentsByTicket.get(ticketId) ?? [];
-    const index = list.findIndex((a) => a.id === attachmentId);
-    if (index === -1) {
+    const [target] = await this.db
+      .select()
+      .from(attachments)
+      .where(
+        and(
+          eq(attachments.id, attachmentId),
+          eq(attachments.ticketId, ticketId),
+        ),
+      );
+
+    if (!target) {
       throw new NotFoundException(
         `Attachment ${attachmentId} not found on ticket ${ticketId}`,
       );
     }
 
-    const target = list[index];
-    const isStaff = currentUser.role === 'ADMIN' || currentUser.role === 'AGENT';
+    const isStaff =
+      currentUser.role === 'ADMIN' || currentUser.role === 'AGENT';
     if (!isStaff && target.uploaderId !== currentUser.sub) {
       throw new ForbiddenException('Cannot delete another user’s attachment');
     }
 
-    list.splice(index, 1);
-    this.attachmentsByTicket.set(ticketId, list);
+    await this.db
+      .delete(attachments)
+      .where(
+        and(
+          eq(attachments.id, attachmentId),
+          eq(attachments.ticketId, ticketId),
+        ),
+      );
+
     this.safeUnlink(target.storagePath);
 
     return { deleted: true, id: attachmentId };
