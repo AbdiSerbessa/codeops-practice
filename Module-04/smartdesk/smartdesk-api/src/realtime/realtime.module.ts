@@ -98,7 +98,7 @@ export class RealtimeModule implements OnModuleInit {
       );
 
       for (const userId of recipients) {
-        this.notificationsService.createNotification({
+        await this.notificationsService.createNotification({
           userId,
           type: 'TICKET_UPDATED',
           title: 'Ticket Updated',
@@ -127,7 +127,7 @@ export class RealtimeModule implements OnModuleInit {
       );
 
       for (const userId of recipients) {
-        this.notificationsService.createNotification({
+        await this.notificationsService.createNotification({
           userId,
           type: 'COMMENT_ADDED',
           title: isInternal ? 'New Internal Note' : 'New Reply on Ticket',
@@ -156,7 +156,7 @@ export class RealtimeModule implements OnModuleInit {
 
       const fileLabel = originalName ? `"${originalName}"` : 'a file';
       for (const userId of recipients) {
-        this.notificationsService.createNotification({
+        await this.notificationsService.createNotification({
           userId,
           type: 'ATTACHMENT_ADDED',
           title: 'New Attachment Added',
