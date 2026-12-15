@@ -30,7 +30,7 @@ export class QueueService implements OnModuleDestroy {
   private readonly logger = new Logger(QueueService.name);
   private readonly jobs = new Map<string, QueueJobRecord>();
   private readonly pendingIds: string[] = [];
-  private handlers = new Map<QueueJobType, JobHandler>();
+  private readonly handlers = new Map<QueueJobType, JobHandler[]>();
   private timer: NodeJS.Timeout | null = null;
   private isDraining = false;
 
@@ -51,7 +51,9 @@ export class QueueService implements OnModuleDestroy {
     type: QueueJobType,
     handler: JobHandler<TPayload>,
   ): void {
-    this.handlers.set(type, handler as JobHandler);
+    const existing = this.handlers.get(type) ?? [];
+    existing.push(handler as JobHandler);
+    this.handlers.set(type, existing);
   }
 
   enqueue<TPayload extends Record<string, unknown>>(
@@ -111,9 +113,9 @@ export class QueueService implements OnModuleDestroy {
         job.status = 'PROCESSING';
         job.attempts += 1;
 
-        const handler = this.handlers.get(job.type);
+        const typeHandlers = this.handlers.get(job.type) ?? [];
         try {
-          if (handler) {
+          for (const handler of typeHandlers) {
             await handler(job);
           }
           job.status = 'COMPLETED';
