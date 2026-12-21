@@ -48,11 +48,7 @@ export class RealtimeModule implements OnModuleInit {
 
     const recipients = new Set<string>();
 
-    if (
-      requesterId &&
-      requesterId !== actorId &&
-      !(excludeRequester && requesterId === ticketId)
-    ) {
+    if (requesterId && requesterId !== actorId && !excludeRequester) {
       recipients.add(requesterId);
     }
 
@@ -77,6 +73,29 @@ export class RealtimeModule implements OnModuleInit {
   }
 
   onModuleInit(): void {
+    this.queueService.registerHandler<{
+      ticketId: string;
+      requesterId: string;
+      status: string;
+      priority?: string;
+      category?: string;
+      subject?: string;
+    }>('TICKET_CREATED', async (job) => {
+      const { ticketId, requesterId, subject, priority } = job.payload;
+      this.addParticipant(ticketId, requesterId);
+
+      const ticket = await this.ticketsService.getRawTicket(ticketId);
+      if (ticket?.assigneeId && ticket.assigneeId !== requesterId) {
+        await this.notificationsService.createNotification({
+          userId: ticket.assigneeId,
+          type: 'TICKET_CREATED',
+          title: 'New Ticket Assigned',
+          message: `Ticket "${subject ?? ticket.subject}" (${priority ?? ticket.priority}) was created.`,
+          ticketId,
+        });
+      }
+    });
+
     this.queueService.registerHandler<{
       ticketId: string;
       requesterId: string;
