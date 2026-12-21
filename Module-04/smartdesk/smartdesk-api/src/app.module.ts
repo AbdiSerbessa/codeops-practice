@@ -4,7 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { DbModule } from './db/db.module.js';
-import { ThrottlerModule } from '@nestjs/throttler';
+import {ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuthModule } from './auth/auth.module.js';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard.js';
 import { RolesGuard } from './auth/guards/roles.guard.js';
@@ -29,7 +29,7 @@ import { AiModule } from './ai/ai.module.js';
       useFactory: (config: ConfigService) => [
         {
           ttl: config.get<number>('THROTTLE_TTL_MS', 60000),
-          limit: config.get<number>('THROTTLE_LIMIT', 10),
+          limit: config.get<number>('THROTTLE_LIMIT', 100),
         },
       ],
     }),
@@ -57,6 +57,10 @@ import { AiModule } from './ai/ai.module.js';
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
     },
+    {
+    provide: APP_GUARD,
+    useClass: JwtAuthGuard,
+  },
     {
       provide: APP_GUARD,
       useClass: RolesGuard,
