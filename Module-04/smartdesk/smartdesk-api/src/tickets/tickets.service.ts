@@ -389,19 +389,17 @@ export class TicketsService {
   }
 
   async remove(
-    id: string,
-    currentUser: JwtUserPayload,
-  ): Promise<{ deleted: boolean; id: string }> {
-    const ticket = await this.findOne(id, currentUser);
-    const isStaff =
-      currentUser.role === 'ADMIN' || currentUser.role === 'AGENT';
-    if (!isStaff && ticket.requesterId !== currentUser.sub) {
-      throw new ForbiddenException('Cannot delete another user’s ticket');
-    }
-
-    await this.db.delete(tickets).where(eq(tickets.id, id));
-    return { deleted: true, id };
+  id: string,
+  currentUser: JwtUserPayload,
+): Promise<{ deleted: boolean; id: string }> {
+  if (currentUser.role !== 'ADMIN') {
+    throw new ForbiddenException('Only ADMIN users can delete tickets');
   }
+
+  const ticket = await this.findOne(id, currentUser);
+  await this.db.delete(tickets).where(eq(tickets.id, id));
+  return { deleted: true, id };
+}
 
   async getRawTicket(id: string): Promise<TicketRecord | undefined> {
     const [row] = await this.db.select().from(tickets).where(eq(tickets.id, id));

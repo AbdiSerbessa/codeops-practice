@@ -13,6 +13,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   CurrentUser,
   type JwtUserPayload,
+  Roles,
 } from '../auth/decorators/auth.decorators.js';
 import {
   AssignTicketDto,
@@ -63,6 +64,7 @@ export class TicketsController {
   }
 
   @Patch(':id/assign')
+  @Roles('ADMIN', 'AGENT')
   @ApiOperation({ summary: 'Claim or assign a ticket (mutex-protected)' })
   assign(
     @Param('id') id: string,
@@ -83,6 +85,7 @@ export class TicketsController {
   }
 
   @Delete(':id')
+  @Roles('ADMIN')
   @ApiOperation({ summary: 'Delete a ticket' })
   remove(@Param('id') id: string, @CurrentUser() user: JwtUserPayload) {
     return this.ticketsService.remove(id, user);
