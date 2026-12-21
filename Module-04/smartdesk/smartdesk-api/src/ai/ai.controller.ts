@@ -15,6 +15,7 @@ export class AiController {
   constructor(private readonly aiService: AiService) {}
 
   @Post(':id/analyze')
+  @Roles('AGENT', 'ADMIN')
   @ApiOperation({
     summary: 'Analyze a ticket to classify category, priority, sentiment, and summary',
   })
