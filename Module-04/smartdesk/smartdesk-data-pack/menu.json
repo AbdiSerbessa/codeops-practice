@@ -1,0 +1,11 @@
+{
+  "emptyFieldPolicy": "null — preserves absence of optional notes without fabricating empty strings or zero values.",
+  "items": [
+    { "sku": "SD-SLA-PRIORITY", "name": "Priority Ticket Triage", "category": "SLA", "priceSantim": 25000, "notes": "Response under 1h, escalates to AGENT" },
+    { "sku": "SD-AI-ANALYSIS", "name": "AI Triage & Summary", "category": "AI", "priceSantim": 10000, "notes": "Groq classification, \"STAFF/ADMIN\" only" },
+    { "sku": "SD-ATTACH-5MB", "name": "Attachment Storage Pack", "category": "Storage", "priceSantim": 15000, "notes": null },
+    { "sku": "SD-AUDIT-LOG", "name": "Audit & Log Retention", "category": "Security", "priceSantim": 30000, "notes": "Redacts sensitive fields" },
+    { "sku": "SD-WEBHOOK-RT", "name": "Realtime Socket Alerts", "category": "Realtime", "priceSantim": 12000, "notes": "Emits notification.new" },
+    { "sku": "SD-EXPORT-CSV", "name": "Compliance Report Export", "category": "Reporting", "priceSantim": 8000, "notes": "UTF-8 CSV snapshot" }
+  ]
+}

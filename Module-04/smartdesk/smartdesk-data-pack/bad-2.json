@@ -1,0 +1,24 @@
+{
+  "orderId": "ord_sd_20261224_001",
+  "ticketId": "248dfc9a-e1a1-4cac-aeee-d25756b9b0c8",
+  "createdAt": "2026-12-24T17:30:00Z",
+  "requester": {
+    "userId": "9223a055-cec4-49b6-9a88-052ec36c0ed4",
+    "role": "CUSTOMER",
+    "phone": "0911234567"
+  },
+  "assigneeRole": "AGENT",
+  "ticketStatus": "IN_PROGRESS",
+  "currency": "ETB",
+  "items": [
+    {
+      "sku": "SD-SLA-PRIORITY",
+      "name": "Priority Ticket Triage",
+      "unitPriceSantim": 25000,
+      "quantity": 1
+    }
+  ],
+  "subtotalSantim": 25000,
+  "serviceFeeSantim": 5000,
+  "totalSantim": 30000
+}

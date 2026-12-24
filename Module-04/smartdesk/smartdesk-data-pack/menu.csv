@@ -1,0 +1,7 @@
+sku,name,category,priceSantim,notes
+SD-SLA-PRIORITY,"Priority Ticket Triage",SLA,25000,"Response under 1h, escalates to AGENT"
+SD-AI-ANALYSIS,"AI Triage & Summary",AI,10000,"Groq classification, ""STAFF/ADMIN"" only"
+SD-ATTACH-5MB,"Attachment Storage Pack",Storage,15000,
+SD-AUDIT-LOG,"Audit & Log Retention",Security,30000,"Redacts sensitive fields"
+SD-WEBHOOK-RT,"Realtime Socket Alerts",Realtime,12000,"Emits notification.new"
+SD-EXPORT-CSV,"Compliance Report Export",Reporting,8000,"UTF-8 CSV snapshot"
